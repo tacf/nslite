@@ -1,6 +1,7 @@
 local core = require "core"
 local common = require "core.common"
 local keymap = require "core.keymap"
+local navigation = require "core.navigation"
 local command = require "core.command"
 local style = require "core.style"
 local View = require "core.view"
@@ -9,6 +10,7 @@ local View = require "core.view"
 local ResultsView = View:extend()
 
 
+-- Shows the lines `fn` matches in the project, or a list of ready results.
 function ResultsView:new(text, fn)
   ResultsView.super.new(self)
   self.scrollable = true
@@ -40,11 +42,13 @@ end
 
 function ResultsView:begin_search(text, fn)
   self.search_args = { text, fn }
-  self.results = {}
-  self.last_file_idx = 1
   self.query = text
-  self.searching = true
   self.selected_idx = 0
+  self.scroll.to.y = 0
+  self.last_file_idx = 1
+  self.searching = type(fn) == "function"
+  self.results = self.searching and {} or fn
+  if not self.searching then return end
 
   local results = self.results
   core.add_thread(function()
@@ -61,8 +65,6 @@ function ResultsView:begin_search(text, fn)
     self.brightness = 100
     core.redraw = true
   end, self.results)
-
-  self.scroll.to.y = 0
 end
 
 
@@ -97,10 +99,9 @@ function ResultsView:open_selected_result()
     return
   end
   core.try(function()
-    local dv = core.open_file(res.file)
-    core.root_view.root_node:update_layout()
-    dv.doc:set_selection(res.line, res.col)
-    dv:scroll_to_line(res.line, false, true)
+    navigation.go_to(core.project_path(res.file), function()
+      return res.line, res.col
+    end)
   end)
 end
 
@@ -272,3 +273,6 @@ keymap.add {
   ["down"]         = "project-search:select-next",
   ["return"]       = "project-search:open-selected",
 }
+
+
+return ResultsView

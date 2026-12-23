@@ -86,6 +86,14 @@ function translate.end_of_word(doc, line, col)
 end
 
 
+-- Returns the columns around the word at a position, equal without one.
+function translate.word_bounds(doc, line, col)
+  local _, col1 = translate.start_of_word(doc, line, col)
+  local _, col2 = translate.end_of_word(doc, line, col)
+  return col1, col2
+end
+
+
 function translate.previous_block_start(doc, line, col)
   while true do
     line = line - 1

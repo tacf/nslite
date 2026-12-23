@@ -15,7 +15,8 @@ Features:
 - Modern styled search in document
 - C-native document management (for increased performance -- improvements to come)
 - C-native PCRE2 tokenizer with document-owned token caching
-- Native LSP integration (basic functionality only - 'click to go to')
+- Native LSP integration (completion, diagnostics, navigation, rename, formatting)
+- Primary and secondary sidebars with project files and code symbols
 - Built-in TTF and OTF font previews
 - Built-in image previews with zooming and panning
 
@@ -36,14 +37,34 @@ tokens for rendering.
 
 ## Language servers
 
-Native LSP support provides mod-click definition navigation. Holding `Ctrl`, or
-`Command` on macOS, highlights definitions like links when a language server
-can resolve them; clicking jumps to the target. The status bar shows the
-configured server for the active document type.
+`clangd` is enabled for C and C++, and `gopls` for Go. A server starts when a
+matching file is opened, and has to be installed separately. The status bar
+shows its state and the number of problems in the file. For C projects, `clangd`
+reads compiler flags from `compile_commands.json`.
 
-The C `lsp` module owns server communication and document synchronization,
-while Lua selects and configures language servers. `clangd` is enabled for C
-and C++, and `gopls` for Go; both start lazily when needed.
+`Mod` is `Ctrl`, or `Command` on macOS.
+
+| Action                         | Default binding         |
+| ------------------------------ | ----------------------- |
+| Go to symbol in file           | `Mod+Shift+O`           |
+| Go to definition               | `Mod+F12`, `Mod+click`  |
+| Find references                | `Shift+F12`             |
+| Go back or forward             | `Alt+Left`, `Alt+Right` |
+| Next or previous problem       | `F8`, `Shift+F8`        |
+| Fixes and refactorings         | `Mod+.`                 |
+| Rename symbol                  | `F2`                    |
+| Format file or selection       | `Mod+Shift+I`           |
+| Trigger completion             | `Mod+Space`             |
+| Show signature                 | `Mod+Shift+Space`       |
+| Show details                   | `Alt+H`, mouse hover    |
+| Switch between source and header | `Alt+O`               |
+
+Declarations, type definitions, implementations, the list of problems and
+restarting the servers are available from the command palette.
+
+The C `lsp` module owns server communication and document synchronization.
+`core.languageserver` manages the servers and `core.symbols` provides the symbols
+of a file. The features are plugins built on both.
 
 ## Presentations
 
@@ -72,6 +93,17 @@ is achieved by the use of the stb_image and nanosvg libraries and with them the
 Lua api gets image rendering capabilities.
 
 ## Configuration
+
+### Sidebars
+
+The primary sidebar shows the project files and the secondary one the symbols of
+the current file by category. `Mod+B` toggles the primary sidebar, `Mod+Alt+B`
+the secondary one, and the `sidebar:swap-sides` command swaps them.
+
+```lua
+config.primary_sidebar_position = "right" -- "left" by default
+config.secondary_sidebar_visible = false
+```
 
 ### Indentation
 

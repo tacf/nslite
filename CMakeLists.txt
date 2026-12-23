@@ -163,6 +163,7 @@ set(NSLITE_SOURCES
     src/main.c
     src/renderer.c
     src/rencache.c
+    src/lsp/transport.c
     src/platform/process.c
     src/platform/window.c
     src/utils/path.c
@@ -178,6 +179,7 @@ set(NSLITE_SOURCES
     src/api/system_window.c
     src/api/document.c
     src/api/syntax.c
+    src/api/json.c
     src/api/lsp.c
     src/api/git.c
 )

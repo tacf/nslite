@@ -16,18 +16,10 @@ local function doc()
 end
 
 
-local function get_indent_string(settings)
-  if settings.tab_type == "hard" then
-    return "\t"
-  end
-  return string.rep(" ", settings.indent_size)
-end
-
-
 local function change_indentation(unindent)
   local document = doc()
   local settings = document:get_indent_settings()
-  local text = get_indent_string(settings)
+  local text = document:get_indent_string()
   local line1, col1, line2, col2, swap = document:get_selection(true)
   local last = line2
   if line2 > line1 and col2 == 1 then last = last - 1 end
@@ -111,12 +103,24 @@ local commands = {
   end,
 
   ["doc:newline"] = function()
-    local line, col = doc():get_selection()
-    local indent = doc():get_line(line):match("^[\t ]*")
+    local line, col = doc():get_selection(true)
+    local text = doc():get_line(line)
+    local indent = text:match("^[\t ]*")
     if col <= #indent then
       indent = indent:sub(#indent + 2 - col)
     end
-    doc():text_input("\n" .. indent)
+    local opened = text:sub(1, col - 1):find("[{(%[]%s*$")
+    if not opened then
+      doc():text_input("\n" .. indent)
+      return
+    end
+    -- indent the new block, with its closing bracket on a line of its own
+    doc():text_input("\n" .. indent .. doc():get_indent_string())
+    line, col = doc():get_selection()
+    if doc():get_line(line):find("^%s*[})%]]", col) then
+      doc():insert(line, col, "\n" .. indent)
+      doc():set_selection(line, col)
+    end
   end,
 
   ["doc:newline-below"] = function()
@@ -197,7 +201,7 @@ local commands = {
     if doc():has_selection() then
       change_indentation(false)
     else
-      doc():text_input(get_indent_string(doc():get_indent_settings()))
+      doc():text_input(doc():get_indent_string())
     end
   end,
 

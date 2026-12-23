@@ -6,7 +6,7 @@ local contextmenu = require "core.contextmenu"
 local fileops = require "core.fileops"
 local keymap = require "core.keymap"
 local style = require "core.style"
-local View = require "core.view"
+local SidebarView = require "core.sidebar"
 local tables = require "core.utils.tables"
 
 config.treeview_size = 200 * SCALE
@@ -20,13 +20,10 @@ local function get_depth(filename)
 end
 
 
-local TreeView = View:extend()
+local TreeView = SidebarView:extend()
 
 function TreeView:new()
-  TreeView.super.new(self)
-  self.scrollable = true
-  self.visible = true
-  self.init_size = true
+  TreeView.super.new(self, "primary", "treeview_size")
   self.cache = {}
 end
 
@@ -48,10 +45,6 @@ end
 
 function TreeView:get_name()
   return "Project"
-end
-
-function TreeView:get_item_height()
-  return style.font:get_height() + style.padding.y
 end
 
 function TreeView:set_expanded(item, expanded)
@@ -79,82 +72,11 @@ function TreeView:get_visible_items()
   return self.visible_items
 end
 
--- Index of the row at a vertical position, which may be out of range.
-function TreeView:get_row_at(py)
-  local _, oy = self:get_content_offset()
-  return math.floor((py - oy - style.padding.y) / self:get_item_height()) + 1
-end
-
--- Iterates visible items with their rect, optionally only rows first to last.
-function TreeView:each_item(first, last)
-  local items = self:get_visible_items()
-  local ox, oy = self:get_content_offset()
-  local h = self:get_item_height()
-  local i = math.max(1, first or 1) - 1
-  last = math.min(#items, last or #items)
-  return function()
-    i = i + 1
-    if i <= last then
-      return items[i], ox, oy + style.padding.y + (i - 1) * h, self.size.x, h
-    end
-  end
-end
-
-function TreeView:get_scrollable_size()
-  return style.padding.y + #self:get_visible_items() * self:get_item_height()
-end
-
-function TreeView:get_item_at(px, py)
-  local x = self:get_content_offset()
-  if px <= x or px > x + self.size.x then return end
-  return self:get_visible_items()[self:get_row_at(py)]
-end
-
-function TreeView:on_mouse_moved(px, py, ...)
-  TreeView.super.on_mouse_moved(self, px, py, ...)
-  self.hovered_item = self:get_item_at(px, py)
-end
-
-function TreeView:on_mouse_pressed(button, x, y, clicks)
-  if TreeView.super.on_mouse_pressed(self, button, x, y, clicks) then
-    return true -- started dragging the scrollbar
-  end
-  -- resolve from the click position rather than the cached hover, which goes
-  -- stale as soon as the view scrolls without the mouse moving
-  local item = self:get_item_at(x, y)
-  self.hovered_item = item
-  if not item or button ~= "left" then
-    return
-  elseif item.type == "dir" then
+function TreeView:on_item_pressed(item)
+  if item.type == "dir" then
     self:set_expanded(item, not item.expanded)
   else
-    core.try(function()
-      core.open_file(item.filename)
-    end)
-  end
-end
-
-function TreeView:update()
-  -- update width
-  if self.init_size or self.size.x < config.treeview_size then
-    self.size.x = self.visible and config.treeview_size or 0
-    self.init_size = false
-  elseif self.size.x > config.treeview_size * 2 then
-    self.size.x = self.visible and config.treeview_size * 2 or 0
-    self.init_size = false
-  elseif not self.visible then
-    self:move_towards(self.size, "x", 0)
-  end
-
-  TreeView.super.update(self)
-
-  -- Floating views capture hover as well as mouse events.
-  if core.root_view:get_active_floating_view() then
-    self.hovered_item = nil
-  else
-    -- Refresh hover after scrolling without mouse movement.
-    local mouse = core.root_view.mouse
-    self.hovered_item = self:get_item_at(mouse.x, mouse.y)
+    core.open_file(item.filename)
   end
 end
 
@@ -191,9 +113,7 @@ function TreeView:draw()
   local filename = doc and doc:get_filename()
   local active_filename = filename and system.absolute_path(filename)
 
-  local first = self:get_row_at(self.position.y)
-  local last = self:get_row_at(self.position.y + self.size.y)
-  for item, x, y, w, h in self:each_item(first, last) do
+  for item, x, y, w, h in self:each_item_on_screen() do
     -- both sides can be nil for an unresolvable path, and nil == nil would mark
     -- every such item active
     local active = active_filename ~= nil
@@ -220,16 +140,12 @@ end
 
 -- init
 local view = TreeView()
-local node = core.root_view:get_active_node()
-node:split("left", view, true)
+view:attach()
 
 -- register commands and keymap
 command.add(nil, {
   ["treeview:toggle"] = function()
-    view.visible = not view.visible
-    if view.visible then
-      view.size.x = config.treeview_size
-    end
+    view:toggle()
   end,
 })
 

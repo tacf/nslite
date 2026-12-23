@@ -16,6 +16,9 @@ style.lsp_link = { common.color "#1586d2" }
 style.line_number = { common.color "#d0d0d0" }
 style.line_number2 = { common.color "#808080" }
 style.line_highlight = { common.color "#f2f2f2" }
+style.error = { common.color "#e0244e" }
+style.warning = { common.color "#c77700" }
+style.info = { common.color "#1586d2" }
 style.scrollbar = { common.color "#e0e0e0" }
 style.scrollbar2 = { common.color "#c0c0c0" }
 

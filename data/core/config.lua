@@ -30,8 +30,13 @@ config.line_limit = 80
 
 config.native_title_bar = false
 
--- Language servers start lazily, the first time mod is held over a matching
--- document. Add or replace entries from user/init.lua as needed.
+-- The primary sidebar shows project files, the secondary one is opposite to it
+-- and shows the symbols of the current file.
+config.primary_sidebar_position = "left"
+config.primary_sidebar_visible = true
+config.secondary_sidebar_visible = true
+
+-- Language servers start when a matching document is opened. Add or replace entries from user/init.lua as needed.
 config.lsp = {
   servers = {
     {

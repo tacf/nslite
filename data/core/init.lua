@@ -141,6 +141,7 @@ function core.init()
     run_file(USERDIR .. PATHSEP .. "init.lua", "user module")
   end)
   local got_project_error = not core.load_project_module()
+  require("core.sidebar").apply_layout()
 
   for _, filename in ipairs(files) do
     core.open_file(filename)
@@ -193,14 +194,11 @@ function core.load_plugins()
   -- later plugins take priority in keymaps, so keep the order predictable
   table.sort(files)
   for _, filename in ipairs(files) do
-    local name = filename:match("^(.+)%.lua$")
-    if name then
-      local ok = core.try(require, "plugins." .. name)
-      if ok then
-        core.log_quiet("Loaded plugin %q", "plugins." .. name)
-      else
-        no_errors = false
-      end
+    local modname = "plugins." .. filename:gsub("%.lua$", "")
+    if core.try(require, modname) then
+      core.log_quiet("Loaded plugin %q", modname)
+    else
+      no_errors = false
     end
   end
   return no_errors
@@ -233,6 +231,16 @@ function core.set_active_view(view)
     core.last_active_view = core.active_view
     core.active_view = view
   end
+  if view.doc and not view.floating then core.last_doc_view = view end
+end
+
+-- The document being worked on, also while a sidebar or palette has focus.
+function core.get_doc_view()
+  local view = core.active_view
+  local root = core.root_view.root_node
+  local node = root:get_node_for_view(view)
+  if not node or node.locked then view = core.last_doc_view end
+  return view and view.doc and root:get_node_for_view(view) and view or nil
 end
 
 local last_thread_id = 0
@@ -278,19 +286,27 @@ function core.path_suggest(text)
   return common.path_suggest(text, core.project_path)
 end
 
-function core.open_doc(filename)
-  filename = core.project_path(filename)
-  if filename then
-    -- try to find existing doc for filename
-    local abs_filename = system.absolute_path(filename)
-    for _, doc in ipairs(core.docs) do
-      local doc_filename = doc:get_filename()
-      if abs_filename and doc_filename
-          and abs_filename == system.absolute_path(doc_filename) then
-        return doc
-      end
+local function find_open_doc(filename)
+  local abs_filename = system.absolute_path(filename)
+  for _, doc in ipairs(core.docs) do
+    local doc_filename = doc:get_filename()
+    if abs_filename and doc_filename
+        and abs_filename == system.absolute_path(doc_filename) then
+      return doc
     end
   end
+end
+
+-- Returns the open doc of a file and true, or else loads it without opening it.
+function core.read_doc(filename)
+  local doc = find_open_doc(filename)
+  return doc or Doc(filename), doc ~= nil
+end
+
+function core.open_doc(filename)
+  filename = core.project_path(filename)
+  local existing = filename and find_open_doc(filename)
+  if existing then return existing end
   -- no existing doc for filename; create new
   local doc = Doc(filename)
   table.insert(core.docs, doc)

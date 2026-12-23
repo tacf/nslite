@@ -78,9 +78,10 @@ function StatusView:draw_items(items, right_align, yoffset)
   local x, y = self:get_content_offset()
   y = y + (yoffset or 0)
   if right_align then
-    local w = draw_items(self, items, 0, 0, text_width)
-    x = x + self.size.x - w - style.padding.x
+    local w = draw_items(self, items, 0, 0, text_width) + style.padding.x
+    x = x + self.size.x - w
     draw_items(self, items, x, y, common.draw_text)
+    return w
   else
     x = x + style.padding.x
     draw_items(self, items, x, y, common.draw_text)
@@ -168,8 +169,11 @@ function StatusView:draw()
   end
 
   local left, right = self:get_items()
+  local right_width = self:draw_items(right, true)
+  core.push_clip_rect(self.position.x, self.position.y,
+    self.size.x - right_width, self.size.y)
   self:draw_items(left)
-  self:draw_items(right, true)
+  core.pop_clip_rect()
 end
 
 return StatusView

@@ -163,6 +163,13 @@ function DocView:resolve_screen_position(x, y)
   return line, col
 end
 
+function DocView:contains_text_point(x, y)
+  return x >= self.position.x + self:get_gutter_width()
+    and x < self.position.x + self.size.x
+    and y >= self.position.y and y < self.position.y + self.size.y
+    and not self:scrollbar_overlaps_point(x, y)
+end
+
 function DocView:scroll_to_line(line, ignore_if_visible, instant)
   local min, max = self:get_visible_line_range()
   if not (ignore_if_visible and line > min and line < max) then
@@ -261,6 +268,7 @@ function DocView:on_mouse_released(button)
 end
 
 function DocView:on_text_input(text)
+  if text == "}" then self.doc:unindent_blank_line() end
   self.doc:text_input(text)
 end
 

@@ -294,6 +294,21 @@ function Doc:text_input(text)
   self:move_to(#text)
 end
 
+function Doc:get_indent_string()
+  local settings = self:get_indent_settings()
+  return settings.tab_type == "hard" and "\t" or string.rep(" ", settings.indent_size)
+end
+
+-- Removes one level before the caret when nothing else is in front of it.
+function Doc:unindent_blank_line()
+  local line, col = self:get_selection()
+  local before = self:get_text(line, 1, line, col)
+  if self:has_selection() or not before:find("^%s+$") then return end
+  local count = before:sub(-1) == "\t" and 1
+    or math.min(#before:match(" *$"), self:get_indent_settings().indent_size)
+  self:delete_to(0, -count)
+end
+
 function Doc:copy()
   if not self:has_selection() then return false end
   system.set_clipboard(self:get_text(self:get_selection()))

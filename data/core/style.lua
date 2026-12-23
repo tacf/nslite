@@ -41,6 +41,9 @@ style.line_number = { common.color "#525259" }
 style.line_number2 = { common.color "#83838f" }
 style.line_highlight = { common.color "#343438" }
 style.lsp_link = { common.color "#7dcfff" }
+style.error = { common.color "#f77483" }
+style.warning = { common.color "#ffa94d" }
+style.info = { common.color "#7dcfff" }
 style.scrollbar = { common.color "#414146" }
 style.scrollbar2 = { common.color "#4b4b52" }
 

@@ -575,7 +575,7 @@ function RootView:drag_divider(x, y, dx, dy)
       left.active_view.size[axis] = size * node.divider - style.divider_size
     end
     if right:get_locked_size() then
-      right.active_view.size[axis] = size * (1 - node.divider) - style.divider_size
+      right.active_view.size[axis] = size * (1 - node.divider)
     end
   end
 
