@@ -1,23 +1,15 @@
 local core = require "core"
 local common = require "core.common"
+local config = require "core.config"
 local style = require "core.style"
-local Doc = require "core.doc"
+local SingleLineDoc = require "core.doc.singleline"
 local DocView = require "core.docview"
 local View = require "core.view"
-
-
-local SingleLineDoc = Doc:extend()
-
-function SingleLineDoc:insert(line, col, text)
-  SingleLineDoc.super.insert(self, line, col, text:gsub("\n", ""))
-end
 
 
 local CommandView = DocView:extend()
 
 local max_suggestions = 10
-
-local blink_period = 0.8
 
 local noop = function() end
 
@@ -64,16 +56,12 @@ end
 
 
 function CommandView:get_text()
-  return self.doc:get_text(1, 1, 1, math.huge)
+  return self.doc:get_content()
 end
 
 
 function CommandView:set_text(text, select)
-  self.doc:remove(1, 1, math.huge, math.huge)
-  self.doc:text_input(text)
-  if select then
-    self.doc:set_selection(math.huge, math.huge, 1, 1)
-  end
+  self.doc:set_content(text, select)
 end
 
 
@@ -143,7 +131,7 @@ function CommandView:update_suggestions()
   local t = self.state.suggest(self:get_text()) or {}
   local res = {}
   for i, entry in ipairs(t) do
-    if i == max_suggestions then
+    if i > max_suggestions then
       break
     end
     local item = entry
@@ -327,7 +315,7 @@ function CommandView:draw()
   local text = self:get_text()
   renderer.draw_text(font, text, tx, ty, style.accent)
   if self == core.active_view
-  and self.blink_timer < blink_period / 2
+  and self.blink_timer < config.caret_blink_period / 2
   and system.window_has_focus() then
     local _, col = self.doc:get_selection()
     local cx = tx + font:get_width(text:sub(1, col - 1))

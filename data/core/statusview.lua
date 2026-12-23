@@ -22,7 +22,9 @@ function StatusView:new()
 end
 
 function StatusView:on_mouse_pressed()
-  core.set_active_view(core.last_active_view)
+  if core.last_active_view then
+    core.set_active_view(core.last_active_view)
+  end
   if system.get_time() < self.message_timeout
       and not core.active_view:is(LogView) then
     command.perform "core:open-log"
@@ -110,6 +112,7 @@ function StatusView:get_items()
   if dv then
     local line, col = dv.doc:get_selection()
     local dirty = dv.doc:is_dirty()
+    local indent = dv.doc:get_indent_settings()
 
     return {
       dirty and style.accent or style.text, style.icon_font, "f",
@@ -121,6 +124,8 @@ function StatusView:get_items()
       self.separator,
       col > config.line_limit and style.accent or style.text, "col: ", col,
       style.text,
+      self.separator,
+      indent.tab_type == "hard" and "Tabs: " or "Spaces: ", indent.indent_size,
       self.separator,
       string.format("%d%%", math.floor(line / dv.doc:line_count() * 100)),
     }, {

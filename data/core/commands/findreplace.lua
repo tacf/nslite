@@ -13,7 +13,7 @@ local function doc()
 end
 
 
-local previous_finds
+local previous_finds = {}
 local last_doc
 local last_fn, last_text
 
@@ -133,8 +133,8 @@ command.add(has_docview, {
   end,
 
   ["find-replace:previous-find"] = function()
-    local sel = table.remove(previous_finds)
-    if not sel or doc() ~= last_doc then
+    local sel = doc() == last_doc and table.remove(previous_finds)
+    if not sel then
       core.error("No previous finds")
       return
     end

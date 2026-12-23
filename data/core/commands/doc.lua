@@ -1,7 +1,6 @@
 local core = require "core"
 local command = require "core.command"
 local common = require "core.common"
-local config = require "core.config"
 local contextmenu = require "core.contextmenu"
 local translate = require "core.doc.translate"
 local DocView = require "core.docview"
@@ -17,11 +16,37 @@ local function doc()
 end
 
 
-local function get_indent_string()
-  if config.tab_type == "hard" then
+local function get_indent_string(settings)
+  if settings.tab_type == "hard" then
     return "\t"
   end
-  return string.rep(" ", config.indent_size)
+  return string.rep(" ", settings.indent_size)
+end
+
+
+local function change_indentation(unindent)
+  local document = doc()
+  local settings = document:get_indent_settings()
+  local text = get_indent_string(settings)
+  local line1, col1, line2, col2, swap = document:get_selection(true)
+  local last = line2
+  if line2 > line1 and col2 == 1 then last = last - 1 end
+  for line = line1, last do
+    local delta
+    if unindent then
+      local leading = document:get_line(line):match("^ *")
+      local count = math.min(#leading, settings.indent_size)
+      if document:get_line(line):sub(1, 1) == "\t" then count = 1 end
+      delta = -count
+      if count > 0 then document:remove(line, 1, line, count + 1) end
+    else
+      document:insert(line, 1, text)
+      delta = #text
+    end
+    if line == line1 then col1 = math.max(1, col1 + delta) end
+    if line == line2 then col2 = math.max(1, col2 + delta) end
+  end
+  document:set_selection(line1, col1, line2, col2, swap)
 end
 
 
@@ -74,22 +99,15 @@ local commands = {
   end,
 
   ["doc:cut"] = function()
-    if doc():has_selection() then
-      local text = doc():get_text(doc():get_selection())
-      system.set_clipboard(text)
-      doc():delete_to(0)
-    end
+    doc():cut()
   end,
 
   ["doc:copy"] = function()
-    if doc():has_selection() then
-      local text = doc():get_text(doc():get_selection())
-      system.set_clipboard(text)
-    end
+    doc():copy()
   end,
 
   ["doc:paste"] = function()
-    doc():text_input(system.get_clipboard():gsub("\r", ""))
+    doc():paste()
   end,
 
   ["doc:newline"] = function()
@@ -127,8 +145,12 @@ local commands = {
     local line, col = doc():get_selection()
     if not doc():has_selection() then
       local text = doc():get_text(line, 1, line, col)
-      if #text >= config.indent_size and text:find("^ *$") then
-        doc():delete_to(0, -config.indent_size)
+      if #text > 0 and text:find("^[\t ]+$") then
+        local size = doc():get_indent_settings().indent_size
+        local spaces = #text:match(" *$")
+        local width = #text + select(2, text:gsub("\t", "")) * (size - 1)
+        local count = spaces > 0 and math.min(spaces, (width - 1) % size + 1) or 1
+        doc():delete_to(0, -count)
         return
       end
     end
@@ -172,17 +194,15 @@ local commands = {
   end,
 
   ["doc:indent"] = function()
-    local text = get_indent_string()
     if doc():has_selection() then
-      insert_at_start_of_selected_lines(text)
+      change_indentation(false)
     else
-      doc():text_input(text)
+      doc():text_input(get_indent_string(doc():get_indent_settings()))
     end
   end,
 
   ["doc:unindent"] = function()
-    local text = get_indent_string()
-    remove_from_start_of_selected_lines(text)
+    change_indentation(true)
   end,
 
   ["doc:duplicate-lines"] = function()
@@ -290,8 +310,8 @@ local commands = {
       core.command_view:set_text(filename)
     end
     core.command_view:enter("Save As", function(filename)
-      save(filename)
-    end, common.path_suggest)
+      save(core.project_path(filename))
+    end, core.path_suggest)
   end,
 
   ["doc:save"] = function()
@@ -310,12 +330,17 @@ local commands = {
     end
     core.command_view:set_text(old_filename)
     core.command_view:enter("Rename", function(filename)
-      doc():save(filename)
-      core.log("Renamed \"%s\" to \"%s\"", old_filename, filename)
-      if filename ~= old_filename then
-        os.remove(old_filename)
+      filename = core.project_path(filename)
+      -- another spelling of the same file must not be removed after saving
+      local same = system.absolute_path(filename) == system.absolute_path(old_filename)
+      if system.get_file_info(filename) and not same then
+        core.error("Cannot rename, \"%s\" already exists", filename)
+        return
       end
-    end, common.path_suggest)
+      doc():save(filename)
+      if not same then os.remove(old_filename) end
+      core.log("Renamed \"%s\" to \"%s\"", old_filename, filename)
+    end, core.path_suggest)
   end,
 }
 

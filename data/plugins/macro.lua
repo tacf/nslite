@@ -53,10 +53,12 @@ command.add(predicate, {
     core.log("Playing macro... (%d events)", #event_buffer)
     local mk = keymap.modkeys
     keymap.modkeys = clone(modkeys)
-    for _, ev in ipairs(event_buffer) do
-      on_event(table.unpack(ev))
-      core.root_view:update()
-    end
+    core.try(function()
+      for _, ev in ipairs(event_buffer) do
+        on_event(table.unpack(ev))
+        core.root_view:update()
+      end
+    end)
     keymap.modkeys = mk
     state = "stopped"
   end,

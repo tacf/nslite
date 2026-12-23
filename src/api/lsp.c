@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
-#include "api.h"
+#include "helpers.h"
 #include "cJSON.h"
 #include "document.h"
 #include "utils/path.h"
@@ -1015,10 +1015,7 @@ static const luaL_Reg module_lib[] = { { "start", f_start },
 
 
 int luaopen_lsp(lua_State *L) {
-  luaL_newmetatable(L, API_TYPE_LSP_CLIENT);
-  luaL_setfuncs(L, client_lib, 0);
-  lua_pushvalue(L, -1);
-  lua_setfield(L, -2, "__index");
+  api_new_type(L, API_TYPE_LSP_CLIENT, client_lib);
   lua_pop(L, 1);
   luaL_newlib(L, module_lib);
   return 1;

@@ -1,4 +1,4 @@
-#include "api.h"
+#include "helpers.h"
 #include "renderer.h"
 #include "rencache.h"
 
@@ -66,9 +66,6 @@ static const luaL_Reg lib[] = {
 
 
 int luaopen_renderer_image(lua_State *L) {
-  luaL_newmetatable(L, API_TYPE_IMAGE);
-  luaL_setfuncs(L, lib, 0);
-  lua_pushvalue(L, -1);
-  lua_setfield(L, -2, "__index");
+  api_new_type(L, API_TYPE_IMAGE, lib);
   return 1;
 }

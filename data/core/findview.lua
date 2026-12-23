@@ -2,17 +2,10 @@ local core = require "core"
 local common = require "core.common"
 local command = require "core.command"
 local config = require "core.config"
-local Doc = require "core.doc"
+local SingleLineDoc = require "core.doc.singleline"
 local style = require "core.style"
 local translate = require "core.doc.translate"
 local View = require "core.view"
-
-
-local SingleLineDoc = Doc:extend()
-
-function SingleLineDoc:insert(line, col, text)
-  SingleLineDoc.super.insert(self, line, col, text:gsub("\n", ""))
-end
 
 
 local FindView = View:extend()
@@ -70,16 +63,12 @@ end
 
 
 function FindView:get_text()
-  return self.doc:get_text(1, 1, 1, math.huge)
+  return self.doc:get_content()
 end
 
 
 function FindView:set_text(text, select)
-  self.doc:remove(1, 1, math.huge, math.huge)
-  self.doc:text_input(text)
-  if select then
-    self.doc:set_selection(math.huge, math.huge, 1, 1)
-  end
+  self.doc:set_content(text, select)
 end
 
 
@@ -203,8 +192,9 @@ function FindView:update()
   end
 
   local prev = self.blink_timer
-  self.blink_timer = (self.blink_timer + 1 / config.fps) % 0.8
-  if (self.blink_timer < 0.4) ~= (prev < 0.4) then core.redraw = true end
+  local half = config.caret_blink_period / 2
+  self.blink_timer = (self.blink_timer + 1 / config.fps) % config.caret_blink_period
+  if (self.blink_timer < half) ~= (prev < half) then core.redraw = true end
 end
 
 
@@ -232,7 +222,7 @@ function FindView:draw()
 
   renderer.draw_text(font, text == "" and "Find" or text, text_x, text_y,
     text == "" and style.dim or style.text)
-  if self.blink_timer < 0.4 and system.window_has_focus() then
+  if self.blink_timer < config.caret_blink_period / 2 and system.window_has_focus() then
     local _, col = self.doc:get_selection()
     local caret_x = text_x + font:get_width(text:sub(1, col - 1))
     renderer.draw_rect(caret_x, y + style.padding.y, style.caret_width,
@@ -268,18 +258,9 @@ command.add(FindView, {
   ["find:escape"] = function() core.active_view:exit() end,
   ["find:undo"] = function() input_doc():undo() end,
   ["find:redo"] = function() input_doc():redo() end,
-  ["find:cut"] = function()
-    if input_doc():has_selection() then
-      system.set_clipboard(input_doc():get_text(input_doc():get_selection()))
-      input_doc():delete_to(0)
-    end
-  end,
-  ["find:copy"] = function()
-    if input_doc():has_selection() then
-      system.set_clipboard(input_doc():get_text(input_doc():get_selection()))
-    end
-  end,
-  ["find:paste"] = function() input_doc():text_input(system.get_clipboard():gsub("\r", "")) end,
+  ["find:cut"] = function() input_doc():cut() end,
+  ["find:copy"] = function() input_doc():copy() end,
+  ["find:paste"] = function() input_doc():paste() end,
   ["find:backspace"] = function() input_doc():delete_to(translate.previous_char) end,
   ["find:delete"] = function() input_doc():delete_to(translate.next_char) end,
   ["find:delete-word-left"] = function() input_doc():delete_to(translate.previous_word_start) end,

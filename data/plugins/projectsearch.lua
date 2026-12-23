@@ -30,11 +30,9 @@ local function find_all_matches_in_file(t, filename, fn)
     local s = fn(line)
     if s then
       table.insert(t, { file = filename, text = line, line = n, col = s })
-      core.redraw = true
     end
     if n % 100 == 0 then coroutine.yield() end
     n = n + 1
-    core.redraw = true
   end
   fp:close()
 end
@@ -48,12 +46,16 @@ function ResultsView:begin_search(text, fn)
   self.searching = true
   self.selected_idx = 0
 
+  local results = self.results
   core.add_thread(function()
     for i, file in ipairs(core.project_files) do
       if file.type == "file" then
-        find_all_matches_in_file(self.results, file.filename, fn)
+        find_all_matches_in_file(results, file.filename, fn)
       end
+      -- a refresh replaces the results and starts its own thread
+      if self.results ~= results then return end
       self.last_file_idx = i
+      core.redraw = true
     end
     self.searching = false
     self.brightness = 100
@@ -81,9 +83,9 @@ function ResultsView:on_mouse_moved(mx, my, ...)
 end
 
 
-function ResultsView:on_mouse_pressed(...)
-  local caught = ResultsView.super.on_mouse_pressed(self, ...)
-  if not caught then
+function ResultsView:on_mouse_pressed(button, ...)
+  local caught = ResultsView.super.on_mouse_pressed(self, button, ...)
+  if not caught and button == "left" then
     self:open_selected_result()
   end
 end
@@ -162,7 +164,7 @@ function ResultsView:draw()
   -- status
   local ox, oy = self:get_content_offset()
   local x, y = ox + style.padding.x, oy + style.padding.y
-  local per = self.last_file_idx / #core.project_files
+  local per = self.last_file_idx / math.max(1, #core.project_files)
   local text
   if self.searching then
     text = string.format("Searching %d%% (%d of %d files, %d matches) for %q...",

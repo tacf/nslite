@@ -15,7 +15,6 @@ local function trim_trailing_whitespace(doc)
     end
 
     if old_text ~= new_text then
-      doc:insert(i, 1, new_text)
       doc:remove(i, #new_text + 1, i, math.huge)
     end
   end

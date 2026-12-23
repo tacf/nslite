@@ -43,35 +43,33 @@ function filepresentation.open_document(filename, ViewType)
   return core.root_view:open_doc(doc, ViewType or DocView)
 end
 
+-- Opener for read only views, reusing one that already shows the file.
+local function open_preview(module)
+  return function(filename)
+    local PreviewView = require(module)
+    local absolute_filename = system.absolute_path(filename)
+    return core.root_view:open_view(function()
+      return PreviewView(absolute_filename)
+    end, function(existing)
+      return existing:is(PreviewView)
+          and system.absolute_path(existing.filename) == absolute_filename
+    end)
+  end
+end
+
 filepresentation.add {
   name = "image",
   files = {
     "%.png$", "%.jpe?g$", "%.jfif$", "%.bmp$", "%.gif$", "%.svg$",
     "%.tga$", "%.pnm$", "%.ppm$", "%.pgm$",
   },
-  open = function(filename)
-    local ImageView = require "core.presentations.image"
-    local absolute_filename = system.absolute_path(filename)
-    local view = ImageView(absolute_filename)
-    return core.root_view:open_view(view, function(existing)
-      return existing:is(ImageView)
-          and system.absolute_path(existing.filename) == absolute_filename
-    end)
-  end,
+  open = open_preview "core.presentations.image",
 }
 
 filepresentation.add {
   name = "font",
   files = { "%.ttf$", "%.otf$" },
-  open = function(filename)
-    local FontView = require "core.presentations.font"
-    local absolute_filename = system.absolute_path(filename)
-    local view = FontView(absolute_filename)
-    return core.root_view:open_view(view, function(existing)
-      return existing:is(FontView)
-          and system.absolute_path(existing.filename) == absolute_filename
-    end)
-  end,
+  open = open_preview "core.presentations.font",
 }
 
 return filepresentation

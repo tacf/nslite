@@ -32,12 +32,11 @@ struct RenFont {
   int height;
 };
 
-
 static SDL_Window *window;
+static SDL_Surface *target;
 static struct {
   int left, top, right, bottom;
 } clip;
-
 
 static void *check_alloc(void *ptr) {
   if (!ptr) {
@@ -46,7 +45,6 @@ static void *check_alloc(void *ptr) {
   }
   return ptr;
 }
-
 
 void ren_init(SDL_Window *win) {
   assert(win);
@@ -63,23 +61,15 @@ void ren_init(SDL_Window *win) {
   ren_set_clip_rect((RenRect) { 0, 0, surf->w, surf->h });
 }
 
+bool ren_begin_draw(void) {
+  /* SDL replaces the surface when the window is resized */
+  target = SDL_GetWindowSurface(window);
+  return target != NULL;
+}
 
 void ren_update_rects(RenRect *rects, int count) {
   SDL_UpdateWindowSurfaceRects(window, (SDL_Rect *) rects, count);
-  static bool initial_frame = true;
-  if (initial_frame) {
-    SDL_ShowWindow(window);
-#if defined(__APPLE__)
-    // SDL_ShowWindow does not necessarily launch app in the foreground
-    // on macos when launched from the terminal only when the hint is set
-    // https://wiki.libsdl.org/SDL3/SDL_HINT_MAC_BACKGROUND_APP
-    // instead of setting the hint globally we call RaiseWindow on macos
-    SDL_RaiseWindow(window);
-#endif
-    initial_frame = false;
-  }
 }
-
 
 void ren_set_clip_rect(RenRect rect) {
   clip.left = rect.x;
@@ -88,21 +78,13 @@ void ren_set_clip_rect(RenRect rect) {
   clip.bottom = rect.y + rect.height;
 }
 
-
 void ren_get_size(int *x, int *y) {
   SDL_Surface *surf = SDL_GetWindowSurface(window);
   *x = surf->w;
   *y = surf->h;
 }
 
-
-bool ren_window_is_maximized_or_full(void) {
-  SDL_WindowFlags flags = SDL_GetWindowFlags(window);
-  return (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) != 0;
-}
-
-
-RenImage *ren_new_image(int width, int height) {
+static RenImage *new_image(int width, int height) {
   assert(width > 0 && height > 0);
   size_t pixel_count = (size_t) width * (size_t) height;
   RenImage *image = malloc(sizeof(RenImage) + pixel_count * sizeof(RenColor));
@@ -113,7 +95,6 @@ RenImage *ren_new_image(int width, int height) {
   return image;
 }
 
-
 static void convert_rgba_to_ren_colors(RenColor *pixels, size_t count) {
   for (size_t i = 0; i < count; i++) {
     uint8_t red = pixels[i].b;
@@ -122,24 +103,22 @@ static void convert_rgba_to_ren_colors(RenColor *pixels, size_t count) {
   }
 }
 
-
-RenImage *ren_new_image_from_rgba(
-  int width, int height, const void *data, size_t data_len) {
-  size_t expected = (size_t) width * (size_t) height * 4;
-  if (data_len < expected) { return NULL; }
-  RenImage *image = ren_new_image(width, height);
-  memcpy(image->pixels, data, expected);
-  convert_rgba_to_ren_colors(image->pixels, (size_t) width * (size_t) height);
-  return image;
-}
-
-
 static bool valid_image_size(int width, int height) {
   if (width <= 0 || height <= 0) { return false; }
   size_t maximum_pixels = (SIZE_MAX - sizeof(RenImage)) / sizeof(RenColor);
   return (size_t) width <= maximum_pixels / (size_t) height;
 }
 
+RenImage *ren_new_image_from_rgba(
+  int width, int height, const void *data, size_t data_len) {
+  if (!valid_image_size(width, height)) { return NULL; }
+  size_t pixel_count = (size_t) width * (size_t) height;
+  if (data_len < pixel_count * sizeof(RenColor)) { return NULL; }
+  RenImage *image = new_image(width, height);
+  memcpy(image->pixels, data, pixel_count * sizeof(RenColor));
+  convert_rgba_to_ren_colors(image->pixels, pixel_count);
+  return image;
+}
 
 static RenImage *load_raster_image(const uint8_t *data, size_t size) {
   if (size > INT_MAX) {
@@ -154,20 +133,12 @@ static RenImage *load_raster_image(const uint8_t *data, size_t size) {
     SDL_SetError("unsupported or invalid image: %s", stbi_failure_reason());
     return NULL;
   }
-  if (!valid_image_size(width, height)) {
-    stbi_image_free(rgba);
-    SDL_SetError("image dimensions are too large");
-    return NULL;
-  }
-
-  RenImage *image = ren_new_image(width, height);
-  size_t pixel_count = (size_t) width * (size_t) height;
-  memcpy(image->pixels, rgba, pixel_count * sizeof(RenColor));
+  size_t rgba_size = (size_t) width * (size_t) height * sizeof(RenColor);
+  RenImage *image = ren_new_image_from_rgba(width, height, rgba, rgba_size);
   stbi_image_free(rgba);
-  convert_rgba_to_ren_colors(image->pixels, pixel_count);
+  if (!image) { SDL_SetError("image dimensions are too large"); }
   return image;
 }
-
 
 static RenImage *load_svg_image(char *data) {
   NSVGimage *svg = nsvgParse(data, "px", 96.0f);
@@ -193,7 +164,7 @@ static RenImage *load_svg_image(char *data) {
     return NULL;
   }
 
-  RenImage *image = ren_new_image(width, height);
+  RenImage *image = new_image(width, height);
   nsvgRasterize(rasterizer, svg, 0, 0, 1, (uint8_t *) image->pixels, width,
     height, width * (int) sizeof(RenColor));
   nsvgDeleteRasterizer(rasterizer);
@@ -202,12 +173,10 @@ static RenImage *load_svg_image(char *data) {
   return image;
 }
 
-
 static bool has_svg_extension(const char *filename) {
   const char *extension = strrchr(filename, '.');
   return extension && SDL_strcasecmp(extension, ".svg") == 0;
 }
-
 
 RenImage *ren_load_image(const char *filename) {
   size_t size;
@@ -220,15 +189,11 @@ RenImage *ren_load_image(const char *filename) {
   return image;
 }
 
-
 void ren_free_image(RenImage *image) { free(image); }
-
 
 int ren_get_image_width(RenImage *image) { return image->width; }
 
-
 int ren_get_image_height(RenImage *image) { return image->height; }
-
 
 static GlyphSet *load_glyphset(RenFont *font, int idx) {
   GlyphSet *set = check_alloc(calloc(1, sizeof(GlyphSet)));
@@ -240,7 +205,7 @@ static GlyphSet *load_glyphset(RenFont *font, int idx) {
     / stbtt_ScaleForPixelHeight(&font->stbfont, 1);
   int result;
   do {
-    set->image = ren_new_image(width, height);
+    set->image = new_image(width, height);
     result = stbtt_BakeFontBitmap(font->data, 0, font->size * s,
       (void *) set->image->pixels, width, height, idx * 256, 256, set->glyphs);
 
@@ -271,13 +236,11 @@ static GlyphSet *load_glyphset(RenFont *font, int idx) {
   return set;
 }
 
-
 static GlyphSet *get_glyphset(RenFont *font, unsigned codepoint) {
   int idx = (int) ((codepoint >> 8) % MAX_GLYPHSET);
   if (!font->sets[idx]) { font->sets[idx] = load_glyphset(font, idx); }
   return font->sets[idx];
 }
-
 
 RenFont *ren_load_font(const char *filename, float size) {
   /* init font */
@@ -313,7 +276,6 @@ RenFont *ren_load_font(const char *filename, float size) {
   return font;
 }
 
-
 void ren_free_font(RenFont *font) {
   for (int i = 0; i < MAX_GLYPHSET; i++) {
     GlyphSet *set = font->sets[i];
@@ -326,18 +288,15 @@ void ren_free_font(RenFont *font) {
   free(font);
 }
 
-
 void ren_set_font_tab_width(RenFont *font, int n) {
   GlyphSet *set = get_glyphset(font, '\t');
   set->glyphs['\t'].xadvance = (float) n;
 }
 
-
 int ren_get_font_tab_width(RenFont *font) {
   GlyphSet *set = get_glyphset(font, '\t');
   return (int) set->glyphs['\t'].xadvance;
 }
-
 
 int ren_get_font_width(RenFont *font, const char *text) {
   int x = 0;
@@ -353,9 +312,7 @@ int ren_get_font_width(RenFont *font, const char *text) {
   return x;
 }
 
-
 int ren_get_font_height(RenFont *font) { return font->height; }
-
 
 static inline RenColor blend_pixel(RenColor dst, RenColor src) {
   int ia = 0xff - src.a;
@@ -364,7 +321,6 @@ static inline RenColor blend_pixel(RenColor dst, RenColor src) {
   dst.b = (uint8_t) ((src.b * src.a + dst.b * ia + 127) / 255);
   return dst;
 }
-
 
 static inline RenColor blend_pixel2(
   RenColor dst, RenColor src, RenColor color) {
@@ -379,146 +335,83 @@ static inline RenColor blend_pixel2(
   return dst;
 }
 
+/* Shrinks rect to the clip region, returns false if nothing is left. */
+static bool clip_rect(RenRect *rect) {
+  int x1 = SDL_max(rect->x, clip.left);
+  int y1 = SDL_max(rect->y, clip.top);
+  int x2 = SDL_min(rect->x + rect->width, clip.right);
+  int y2 = SDL_min(rect->y + rect->height, clip.bottom);
+  *rect = (RenRect) { x1, y1, x2 - x1, y2 - y1 };
+  return x1 < x2 && y1 < y2;
+}
 
-#define rect_draw_loop(expr)                                                   \
-  for (int j = y1; j < y2; j++) {                                              \
-    for (int i = x1; i < x2; i++) {                                            \
-      *d = expr;                                                               \
-      d++;                                                                     \
-    }                                                                          \
-    d += dr;                                                                   \
-  }
-
-void ren_draw_rect(RenRect rect, RenColor color) {
-  if (color.a == 0) { return; }
-
-  int x1 = rect.x < clip.left ? clip.left : rect.x;
-  int y1 = rect.y < clip.top ? clip.top : rect.y;
-  int x2 = rect.x + rect.width;
-  int y2 = rect.y + rect.height;
-  x2 = x2 > clip.right ? clip.right : x2;
-  y2 = y2 > clip.bottom ? clip.bottom : y2;
-
-  SDL_Surface *surf = SDL_GetWindowSurface(window);
-  RenColor *d = (RenColor *) surf->pixels;
-  d += x1 + y1 * surf->w;
-  int dr = surf->w - (x2 - x1);
-
-  if (color.a == 0xff) {
-    rect_draw_loop(color);
-  } else {
-    rect_draw_loop(blend_pixel(*d, color));
-  }
+static inline RenColor *target_row(int x, int y) {
+  return (RenColor *) ((uint8_t *) target->pixels + y * target->pitch) + x;
 }
 
 void ren_fill_rect(RenRect rect, RenColor color) {
-  int x1 = rect.x < clip.left ? clip.left : rect.x;
-  int y1 = rect.y < clip.top ? clip.top : rect.y;
-  int x2 = rect.x + rect.width;
-  int y2 = rect.y + rect.height;
-  x2 = x2 > clip.right ? clip.right : x2;
-  y2 = y2 > clip.bottom ? clip.bottom : y2;
-  if (x1 >= x2 || y1 >= y2) { return; }
-
-  SDL_Surface *surf = SDL_GetWindowSurface(window);
-  RenColor *d = (RenColor *) surf->pixels;
-  d += x1 + y1 * surf->w;
-  int dr = surf->w - (x2 - x1);
-
-  rect_draw_loop(color);
+  if (!clip_rect(&rect)) { return; }
+  for (int y = 0; y < rect.height; y++) {
+    RenColor *row = target_row(rect.x, rect.y + y);
+    for (int x = 0; x < rect.width; x++) { row[x] = color; }
+  }
 }
 
-
-void ren_draw_image(
-  RenImage *image, RenRect *sub, int x, int y, RenColor color) {
-  if (color.a == 0) { return; }
-
-  /* clip */
-  int n;
-  if ((n = clip.left - x) > 0) {
-    sub->width -= n;
-    sub->x += n;
-    x += n;
+void ren_draw_rect(RenRect rect, RenColor color) {
+  if (color.a == 0xff) {
+    ren_fill_rect(rect, color);
+    return;
   }
-  if ((n = clip.top - y) > 0) {
-    sub->height -= n;
-    sub->y += n;
-    y += n;
-  }
-  if ((n = x + sub->width - clip.right) > 0) { sub->width -= n; }
-  if ((n = y + sub->height - clip.bottom) > 0) { sub->height -= n; }
-
-  if (sub->width <= 0 || sub->height <= 0) { return; }
-
-  /* draw */
-  SDL_Surface *surf = SDL_GetWindowSurface(window);
-  RenColor *s = image->pixels;
-  RenColor *d = (RenColor *) surf->pixels;
-  s += sub->x + sub->y * image->width;
-  d += x + y * surf->w;
-  int sr = image->width - sub->width;
-  int dr = surf->w - sub->width;
-
-  for (int j = 0; j < sub->height; j++) {
-    for (int i = 0; i < sub->width; i++) {
-      *d = blend_pixel2(*d, *s, color);
-      d++;
-      s++;
+  if (color.a == 0 || !clip_rect(&rect)) { return; }
+  for (int y = 0; y < rect.height; y++) {
+    RenColor *row = target_row(rect.x, rect.y + y);
+    for (int x = 0; x < rect.width; x++) {
+      row[x] = blend_pixel(row[x], color);
     }
-    d += dr;
-    s += sr;
   }
 }
 
-
-void ren_draw_image_scaled(RenImage *image, RenRect rect) {
-  if (rect.width <= 0 || rect.height <= 0) { return; }
-
-  int x1 = rect.x < clip.left ? clip.left : rect.x;
-  int y1 = rect.y < clip.top ? clip.top : rect.y;
-  int x2 = rect.x + rect.width;
-  int y2 = rect.y + rect.height;
-  x2 = x2 > clip.right ? clip.right : x2;
-  y2 = y2 > clip.bottom ? clip.bottom : y2;
-  if (x1 >= x2 || y1 >= y2) { return; }
-
-  SDL_Surface *surface = SDL_GetWindowSurface(window);
-  RenColor *destination = (RenColor *) surface->pixels;
-  destination += x1 + y1 * surface->w;
-  int destination_skip = surface->w - (x2 - x1);
-
-  for (int y = y1; y < y2; y++) {
+void ren_draw_image(RenImage *image, RenRect rect) {
+  RenRect visible = rect;
+  if (!clip_rect(&visible)) { return; }
+  for (int y = visible.y; y < visible.y + visible.height; y++) {
+    RenColor *row = target_row(visible.x, y);
     int source_y =
       (int) (((int64_t) (y - rect.y) * image->height) / rect.height);
-    for (int x = x1; x < x2; x++) {
-      int source_x =
-        (int) (((int64_t) (x - rect.x) * image->width) / rect.width);
-      RenColor source = image->pixels[source_x + source_y * image->width];
-      *destination = blend_pixel(*destination, source);
-      destination++;
+    const RenColor *source = image->pixels + source_y * image->width;
+    for (int x = 0; x < visible.width; x++) {
+      int64_t offset = visible.x - rect.x + x;
+      row[x] = blend_pixel(row[x], source[offset * image->width / rect.width]);
     }
-    destination += destination_skip;
   }
 }
 
-
-int ren_draw_text(
-  RenFont *font, const char *text, int x, int y, RenColor color) {
-  RenRect rect;
-  const char *p = text;
-  const char *end = text + strlen(text);
-  uint32_t codepoint;
-  while (p < end) {
-    p = utf8_decode(p, end, &codepoint);
-    GlyphSet *set = get_glyphset(font, codepoint);
-    stbtt_bakedchar *g = &set->glyphs[codepoint & 0xff];
-    rect.x = g->x0;
-    rect.y = g->y0;
-    rect.width = g->x1 - g->x0;
-    rect.height = g->y1 - g->y0;
-    ren_draw_image(set->image, &rect, (int) ((float) x + g->xoff),
-      (int) ((float) y + g->yoff), color);
-    x = (int) ((float) x + g->xadvance);
+static void draw_glyph(const RenImage *image, const stbtt_bakedchar *glyph,
+  int x, int y, RenColor color) {
+  RenRect rect = { x, y, glyph->x1 - glyph->x0, glyph->y1 - glyph->y0 };
+  if (!clip_rect(&rect)) { return; }
+  const RenColor *source = image->pixels + (glyph->x0 + rect.x - x)
+    + (glyph->y0 + rect.y - y) * image->width;
+  for (int j = 0; j < rect.height; j++, source += image->width) {
+    RenColor *row = target_row(rect.x, rect.y + j);
+    for (int i = 0; i < rect.width; i++) {
+      /* most of a glyph's box is empty */
+      if (source[i].a) { row[i] = blend_pixel2(row[i], source[i], color); }
+    }
   }
-  return x;
+}
+
+void ren_draw_text(
+  RenFont *font, const char *text, int x, int y, RenColor color) {
+  if (color.a == 0) { return; }
+  const char *end = text + strlen(text);
+  while (text < end) {
+    uint32_t codepoint;
+    text = utf8_decode(text, end, &codepoint);
+    GlyphSet *set = get_glyphset(font, codepoint);
+    const stbtt_bakedchar *glyph = &set->glyphs[codepoint & 0xff];
+    draw_glyph(set->image, glyph, (int) ((float) x + glyph->xoff),
+      (int) ((float) y + glyph->yoff), color);
+    x = (int) ((float) x + glyph->xadvance);
+  }
 }

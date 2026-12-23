@@ -1,29 +1,41 @@
 local Object = require "core.utils.object"
 local syntax = require "core.syntax"
 local config = require "core.config"
+local indentation = require "core.indentation"
 
 
 local Doc = Object:extend()
 
 
+-- Every state of the text has its own id. Undo and redo restore the id along
+-- with the text, so comparing ids tells whether the content is the same.
+local function advance_change_id(self)
+  self.last_change_id = (self.last_change_id or 0) + 1
+  self.change_id = self.last_change_id
+end
+
+
+local function reset_state(self)
+  self.selection = { a = { line = 1, col = 1 }, b = { line = 1, col = 1 } }
+  self.undo_stack = { idx = 1 }
+  self.redo_stack = { idx = 1 }
+  advance_change_id(self)
+  self.clean_change_id = self.change_id
+  self:reset_syntax()
+end
+
 function Doc:new(filename)
-  self:reset()
+  self._document = document.new()
   if filename then
     self:load(filename)
+  else
+    reset_state(self)
   end
 end
 
 function Doc:reset()
-  if self._document then
-    self._document:reset()
-  else
-    self._document = document.new()
-  end
-  self.selection = { a = { line = 1, col = 1 }, b = { line = 1, col = 1 } }
-  self.undo_stack = { idx = 1 }
-  self.redo_stack = { idx = 1 }
-  self.clean_change_id = 1
-  self:reset_syntax()
+  self._document:reset()
+  reset_state(self)
 end
 
 function Doc:reset_syntax()
@@ -36,14 +48,8 @@ function Doc:reset_syntax()
 end
 
 function Doc:load(filename)
-  local native = self._document or document.new()
-  assert(native:load(filename))
-  self._document = native
-  self.selection = { a = { line = 1, col = 1 }, b = { line = 1, col = 1 } }
-  self.undo_stack = { idx = 1 }
-  self.redo_stack = { idx = 1 }
-  self.clean_change_id = 1
-  self:reset_syntax()
+  assert(self._document:load(filename))
+  reset_state(self)
 end
 
 function Doc:save(filename)
@@ -58,6 +64,10 @@ end
 
 function Doc:get_filename()
   return self._document:filename()
+end
+
+function Doc:get_indent_settings()
+  return indentation.get(self:get_filename())
 end
 
 -- Change file identity without saving or reloading the buffer. In particular,
@@ -94,6 +104,11 @@ function Doc:each_line()
   end
 end
 
+-- Stays dirty until the next save or load, even when undoing every edit.
+function Doc:mark_dirty()
+  self.clean_change_id = nil
+end
+
 function Doc:is_dirty()
   return self.clean_change_id ~= self:get_change_id()
 end
@@ -103,7 +118,7 @@ function Doc:clean()
 end
 
 function Doc:get_change_id()
-  return self.undo_stack.idx
+  return self.change_id
 end
 
 function Doc:set_selection(line1, col1, line2, col2, swap)
@@ -181,8 +196,10 @@ function Doc:get_char(line, col)
   return self._document:get_char(line, col)
 end
 
-local function push_undo(undo_stack, time, type, ...)
-  undo_stack[undo_stack.idx] = { type = type, time = time, ... }
+local function push_undo(self, undo_stack, time, type, ...)
+  undo_stack[undo_stack.idx] = {
+    type = type, time = time, change_id = self.change_id, ...
+  }
   undo_stack[undo_stack.idx - config.max_undos] = nil
   undo_stack.idx = undo_stack.idx + 1
 end
@@ -204,6 +221,7 @@ local function pop_undo(self, undo_stack, redo_stack)
     self.selection.a.line, self.selection.a.col = cmd[1], cmd[2]
     self.selection.b.line, self.selection.b.col = cmd[3], cmd[4]
   end
+  self.change_id = cmd.change_id
 
   -- if next undo command is within the merge timeout then treat as a single
   -- command and continue to execute it
@@ -218,8 +236,8 @@ function Doc:raw_insert(line, col, text, undo_stack, time)
   local line2, col2 = self._document:insert(line, col, text)
 
   -- push undo
-  push_undo(undo_stack, time, "selection", self:get_selection())
-  push_undo(undo_stack, time, "remove", line, col, line2, col2)
+  push_undo(self, undo_stack, time, "selection", self:get_selection())
+  push_undo(self, undo_stack, time, "remove", line, col, line2, col2)
 
   -- assure selection is in bounds
   self:sanitize_selection()
@@ -228,8 +246,8 @@ end
 function Doc:raw_remove(line1, col1, line2, col2, undo_stack, time)
   -- push undo
   local text = self:get_text(line1, col1, line2, col2)
-  push_undo(undo_stack, time, "selection", self:get_selection())
-  push_undo(undo_stack, time, "insert", line1, col1, text)
+  push_undo(self, undo_stack, time, "selection", self:get_selection())
+  push_undo(self, undo_stack, time, "insert", line1, col1, text)
 
   self._document:remove(line1, col1, line2, col2)
 
@@ -238,17 +256,21 @@ function Doc:raw_remove(line1, col1, line2, col2, undo_stack, time)
 end
 
 function Doc:insert(line, col, text)
+  if text == "" then return end
   self.redo_stack = { idx = 1 }
   line, col = self:sanitize_position(line, col)
   self:raw_insert(line, col, text, self.undo_stack, system.get_time())
+  advance_change_id(self)
 end
 
 function Doc:remove(line1, col1, line2, col2)
-  self.redo_stack = { idx = 1 }
   line1, col1 = self:sanitize_position(line1, col1)
   line2, col2 = self:sanitize_position(line2, col2)
+  if line1 == line2 and col1 == col2 then return end
+  self.redo_stack = { idx = 1 }
   line1, col1, line2, col2 = sort_positions(line1, col1, line2, col2)
   self:raw_remove(line1, col1, line2, col2, self.undo_stack, system.get_time())
+  advance_change_id(self)
 end
 
 function Doc:undo()
@@ -270,6 +292,21 @@ function Doc:text_input(text)
   local line, col = self:get_selection()
   self:insert(line, col, text)
   self:move_to(#text)
+end
+
+function Doc:copy()
+  if not self:has_selection() then return false end
+  system.set_clipboard(self:get_text(self:get_selection()))
+  return true
+end
+
+function Doc:cut()
+  if self:copy() then self:delete_to(0) end
+end
+
+function Doc:paste()
+  local text = system.get_clipboard()
+  if text then self:text_input((text:gsub("\r", ""))) end
 end
 
 function Doc:replace(fn)

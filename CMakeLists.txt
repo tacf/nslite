@@ -163,14 +163,19 @@ set(NSLITE_SOURCES
     src/main.c
     src/renderer.c
     src/rencache.c
+    src/platform/process.c
+    src/platform/window.c
     src/utils/path.c
     src/utils/utf8.c
-    src/utils/window.c
     src/api/api.c
+    src/api/helpers.c
     src/api/renderer.c
     src/api/renderer_font.c
     src/api/renderer_image.c
     src/api/system.c
+    src/api/system_files.c
+    src/api/system_input.c
+    src/api/system_window.c
     src/api/document.c
     src/api/syntax.c
     src/api/lsp.c
@@ -178,7 +183,7 @@ set(NSLITE_SOURCES
 )
 
 if(APPLE)
-    list(APPEND NSLITE_SOURCES src/utils/macos.m)
+    list(APPEND NSLITE_SOURCES src/platform/macos.m)
 endif()
 
 add_executable(nsl ${NSLITE_SOURCES})

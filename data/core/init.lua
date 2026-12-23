@@ -29,12 +29,15 @@ local function project_scan_thread()
     return a.filename < b.filename
   end
 
-  local function get_files(path, t)
+  -- `parents` holds the real paths being scanned, to stop at symlink cycles
+  local function get_files(path, t, parents)
     coroutine.yield()
-    t = t or {}
     local size_limit = config.file_size_limit * 10e5
     local directory = path == "" and core.project_dir
         or core.project_dir .. PATHSEP .. path
+    local real = system.absolute_path(directory)
+    if not real or parents[real] then return t end
+    parents[real] = true
     local all = system.list_dir(directory) or {}
     local dirs, files = {}, {}
 
@@ -52,8 +55,9 @@ local function project_scan_thread()
     table.sort(dirs, compare_file)
     for _, f in ipairs(dirs) do
       table.insert(t, f)
-      get_files(f.filename, t)
+      get_files(f.filename, t, parents)
     end
+    parents[real] = nil
 
     table.sort(files, compare_file)
     for _, f in ipairs(files) do
@@ -67,7 +71,7 @@ local function project_scan_thread()
     core.project_scan_requested = false
     -- get project files and replace previous table if the new table is
     -- different
-    local t = get_files("")
+    local t = get_files("", {}, {})
     if diff_files(core.project_files, t) then
       core.project_files = t
       core.redraw = true
@@ -78,6 +82,13 @@ local function project_scan_thread()
       coroutine.yield(config.project_scan_rate)
     end
   end
+end
+
+
+local function run_file(filename, description)
+  local fn, err = loadfile(filename)
+  if not fn then error("Error loading " .. description .. ":\n\t" .. err) end
+  fn()
 end
 
 
@@ -118,13 +129,6 @@ function core.init()
   core.context_menu = ContextMenu()
   core.status_view = StatusView()
 
-  -- apply borderless window when using own title bar
-  if not config.native_title_bar then
-    local th = style.font:get_height() + style.padding.y * 2
-    local bm = 30 * 3 + style.padding.x
-    system.configure_titlebar(th, bm)
-  end
-
   core.root_view.root_node:split("down", core.status_view, true)
   core.root_view:add_floating_view(core.command_view)
   core.root_view:add_floating_view(core.find_view)
@@ -134,10 +138,7 @@ function core.init()
   command.add_defaults()
   local got_plugin_error = not core.load_plugins()
   local got_user_error = not core.try(function()
-    local filename = USERDIR .. PATHSEP .. "init.lua"
-    local fn, err = loadfile(filename)
-    if not fn then error("Error loading user module:\n\t" .. err) end
-    fn()
+    run_file(USERDIR .. PATHSEP .. "init.lua", "user module")
   end)
   local got_project_error = not core.load_project_module()
 
@@ -173,23 +174,15 @@ function core.quit(force)
     delete_temp_files()
     os.exit()
   end
-  local dirty_count = 0
-  local dirty_name
+  local dirty = {}
   for _, doc in ipairs(core.docs) do
-    if doc:is_dirty() then
-      dirty_count = dirty_count + 1
-      dirty_name = doc:get_name()
-    end
+    if doc:is_dirty() then table.insert(dirty, doc:get_name()) end
   end
-  if dirty_count > 0 then
-    local text
-    if dirty_count == 1 then
-      text = string.format("\"%s\" has unsaved changes. Quit anyway?", dirty_name)
-    else
-      text = string.format("%d docs have unsaved changes. Quit anyway?", dirty_count)
-    end
-    local confirm = system.show_confirm_dialog("Unsaved Changes", text)
-    if not confirm then return end
+  if #dirty > 0 then
+    local subject = #dirty == 1 and string.format("\"%s\" has", dirty[1])
+        or string.format("%d docs have", #dirty)
+    local text = subject .. " unsaved changes. Quit anyway?"
+    if not system.show_confirm_dialog("Unsaved Changes", text) then return end
   end
   core.quit(true)
 end
@@ -197,13 +190,17 @@ end
 function core.load_plugins()
   local no_errors = true
   local files = system.list_dir(EXEDIR .. "/data/plugins")
+  -- later plugins take priority in keymaps, so keep the order predictable
+  table.sort(files)
   for _, filename in ipairs(files) do
-    local modname = "plugins." .. filename:gsub(".lua$", "")
-    local ok = core.try(require, modname)
-    if ok then
-      core.log_quiet("Loaded plugin %q", modname)
-    else
-      no_errors = false
+    local name = filename:match("^(.+)%.lua$")
+    if name then
+      local ok = core.try(require, "plugins." .. name)
+      if ok then
+        core.log_quiet("Loaded plugin %q", "plugins." .. name)
+      else
+        no_errors = false
+      end
     end
   end
   return no_errors
@@ -213,9 +210,7 @@ function core.load_project_module()
   local filename = core.project_dir .. PATHSEP .. ".nslite_project.lua"
   if system.get_file_info(filename) then
     return core.try(function()
-      local fn, err = loadfile(filename)
-      if not fn then error("Error when loading project module:\n\t" .. err) end
-      fn()
+      run_file(filename, "project module")
       core.log_quiet("Loaded project module")
     end)
   end
@@ -226,7 +221,7 @@ function core.reload_module(name)
   local old = package.loaded[name]
   package.loaded[name] = nil
   local new = require(name)
-  if type(old) == "table" then
+  if type(old) == "table" and type(new) == "table" then
     for k, v in pairs(new) do old[k] = v end
     package.loaded[name] = old
   end
@@ -240,8 +235,11 @@ function core.set_active_view(view)
   end
 end
 
+local last_thread_id = 0
+
 function core.add_thread(f, weak_ref)
-  local key = weak_ref or #core.threads + 1
+  last_thread_id = last_thread_id + 1
+  local key = weak_ref or last_thread_id
   local fn = function() return core.try(f) end
   core.threads[key] = { cr = coroutine.create(fn), wake = 0 }
   return core.threads[key]
@@ -276,6 +274,10 @@ function core.project_path(filename)
   return core.project_dir .. PATHSEP .. filename
 end
 
+function core.path_suggest(text)
+  return common.path_suggest(text, core.project_path)
+end
+
 function core.open_doc(filename)
   filename = core.project_path(filename)
   if filename then
@@ -283,7 +285,7 @@ function core.open_doc(filename)
     local abs_filename = system.absolute_path(filename)
     for _, doc in ipairs(core.docs) do
       local doc_filename = doc:get_filename()
-      if doc_filename
+      if abs_filename and doc_filename
           and abs_filename == system.absolute_path(doc_filename) then
         return doc
       end
@@ -352,47 +354,47 @@ function core.try(fn, ...)
   return false, err
 end
 
-function core.on_event(type, ...)
-  local did_keymap = false
-  if type == "textinput" then
-    core.root_view:on_text_input(...)
-  elseif type == "keypressed" then
-    did_keymap = core.root_view:on_key_pressed(...)
-  elseif type == "keyreleased" then
-    keymap.on_key_released(...)
-  elseif type == "mousemoved" then
-    core.root_view:on_mouse_moved(...)
-  elseif type == "mousepressed" then
-    core.root_view:on_mouse_pressed(...)
-  elseif type == "mousereleased" then
-    core.root_view:on_mouse_released(...)
-  elseif type == "mousewheel" then
-    core.root_view:on_mouse_wheel(...)
-  elseif type == "filedropped" then
-    local filename, mx, my = ...
+local function shell_quote(arg)
+  if PLATFORM == "Windows" then return string.format("%q", arg) end
+  return "'" .. arg:gsub("'", "'\\''") .. "'"
+end
+
+-- Handlers return true when a key press triggered a binding.
+local event_handlers = {
+  textinput     = function(...) core.root_view:on_text_input(...) end,
+  keypressed    = function(...) return core.root_view:on_key_pressed(...) end,
+  keyreleased   = function(...) keymap.on_key_released(...) end,
+  mousemoved    = function(...) core.root_view:on_mouse_moved(...) end,
+  mousepressed  = function(...) core.root_view:on_mouse_pressed(...) end,
+  mousereleased = function(...) core.root_view:on_mouse_released(...) end,
+  mousewheel    = function(...) core.root_view:on_mouse_wheel(...) end,
+  quit          = function() core.quit() end,
+
+  filedropped = function(filename, x, y)
     local info = system.get_file_info(filename)
     if info and info.type == "dir" then
-      system.exec(string.format("%q %q", EXEFILE, filename))
+      system.exec(shell_quote(EXEFILE) .. " " .. shell_quote(filename))
     else
-      local node = core.root_view.root_node:get_child_overlapping_point(mx, my)
+      local node = core.root_view.root_node:get_child_overlapping_point(x, y)
       node:set_active_view(node.active_view)
       core.try(core.open_file, filename)
     end
-  elseif type == "quit" then
-    core.quit()
-  end
-  return did_keymap
+  end,
+}
+
+function core.on_event(type, ...)
+  local handler = event_handlers[type]
+  return handler and handler(...) or false
 end
 
-function core.step()
-  -- handle events
+local function process_events()
   local did_keymap = false
-  local mouse_moved = false
-  local mouse = { x = 0, y = 0, dx = 0, dy = 0 }
+  local mouse
 
   for type, a, b, c, d in system.poll_event do
     if type == "mousemoved" then
-      mouse_moved = true
+      -- merge all motion of a frame into one event
+      mouse = mouse or { dx = 0, dy = 0 }
       mouse.x, mouse.y = a, b
       mouse.dx, mouse.dy = mouse.dx + c, mouse.dy + d
     elseif type == "textinput" and did_keymap then
@@ -403,45 +405,67 @@ function core.step()
     end
     core.redraw = true
   end
-  if mouse_moved then
+  if mouse then
     core.try(core.on_event, "mousemoved", mouse.x, mouse.y, mouse.dx, mouse.dy)
   end
+end
+
+local function close_unreferenced_docs()
+  local referenced = {}
+  for _, view in ipairs(core.root_view.root_node:get_children()) do
+    if view.doc then referenced[view.doc] = true end
+  end
+  for i = #core.docs, 1, -1 do
+    local doc = core.docs[i]
+    if not referenced[doc] then
+      table.remove(core.docs, i)
+      core.log_quiet("Closed doc \"%s\"", doc:get_name())
+    end
+  end
+end
+
+local function update_window_title()
+  local name = core.active_view:get_name()
+  local title = (name ~= "---") and (name .. " - nslite") or "nslite"
+  if title == core.window_title then return end
+  system.set_window_title(title)
+  core.window_title = title
+  if core.root_view.titlebar then
+    core.root_view.titlebar:set_title(title)
+  end
+end
+
+local function draw_frame(width, height)
+  renderer.begin_frame()
+  core.clip_rect_stack[1] = { 0, 0, width, height }
+  renderer.set_clip_rect(0, 0, width, height)
+  core.root_view:draw()
+  renderer.end_frame()
+end
+
+-- Returns whether a frame was drawn.
+function core.step()
+  process_events()
 
   local width, height = renderer.get_size()
-
-  -- update
   core.root_view.size.x, core.root_view.size.y = width, height
   core.root_view:update()
   if not core.redraw then return false end
   core.redraw = false
 
-  -- close unreferenced docs
-  for i = #core.docs, 1, -1 do
-    local doc = core.docs[i]
-    if #core.get_views_referencing_doc(doc) == 0 then
-      table.remove(core.docs, i)
-      core.log_quiet("Closed doc \"%s\"", doc:get_name())
-    end
-  end
-
-  -- update window title
-  local name = core.active_view:get_name()
-  local title = (name ~= "---") and (name .. " - nslite") or "nslite"
-  if title ~= core.window_title then
-    system.set_window_title(title)
-    core.window_title = title
-    if core.root_view.titlebar then
-      core.root_view.titlebar:set_title(title)
-    end
-  end
-
-  -- draw
-  renderer.begin_frame()
-  core.clip_rect_stack[1] = { 0, 0, width, height }
-  renderer.set_clip_rect(table.unpack(core.clip_rect_stack[1]))
-  core.root_view:draw()
-  renderer.end_frame()
+  close_unreferenced_docs()
+  update_window_title()
+  draw_frame(width, height)
   return true
+end
+
+local function run_thread(key, thread)
+  local _, wait = assert(coroutine.resume(thread.cr))
+  if coroutine.status(thread.cr) == "dead" then
+    core.threads[key] = nil
+  elseif wait then
+    thread.wake = system.get_time() + wait
+  end
 end
 
 local run_threads = coroutine.wrap(function()
@@ -449,19 +473,14 @@ local run_threads = coroutine.wrap(function()
     local max_time = 1 / config.fps - 0.004
     local ran_any_threads = false
 
-    for k, thread in pairs(core.threads) do
-      -- run thread
-      if thread.wake < system.get_time() then
-        local _, wait = assert(coroutine.resume(thread.cr))
-        if coroutine.status(thread.cr) == "dead" then
-          if type(k) == "number" then
-            table.remove(core.threads, k)
-          else
-            core.threads[k] = nil
-          end
-        elseif wait then
-          thread.wake = system.get_time() + wait
-        end
+    -- threads may be added or collected while others run, so iterate a copy
+    local keys = {}
+    for key in pairs(core.threads) do table.insert(keys, key) end
+
+    for _, key in ipairs(keys) do
+      local thread = core.threads[key]
+      if thread and thread.wake < system.get_time() then
+        run_thread(key, thread)
         ran_any_threads = true
       end
 
@@ -492,9 +511,11 @@ end
 function core.on_error(err)
   -- write error to file
   local fp = io.open(EXEDIR .. "/error.txt", "wb")
-  fp:write("Error: " .. tostring(err) .. "\n")
-  fp:write(debug.traceback(nil, 4))
-  fp:close()
+  if fp then
+    fp:write("Error: " .. tostring(err) .. "\n")
+    fp:write(debug.traceback(nil, 4))
+    fp:close()
+  end
   -- save copy of all unsaved documents
   for _, doc in ipairs(core.docs) do
     local filename = doc:get_filename()

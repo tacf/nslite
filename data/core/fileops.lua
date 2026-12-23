@@ -131,7 +131,7 @@ function fileops.delete(filename)
 
   for _, doc in ipairs(docs) do
     doc:set_filename(nil)
-    doc.clean_change_id = nil
+    doc:mark_dirty()
   end
 
   for _, view in ipairs(views) do

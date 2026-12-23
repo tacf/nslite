@@ -47,8 +47,6 @@ DocView.translate = {
   end,
 }
 
-local blink_period = 0.8
-
 
 function DocView:new(doc)
   DocView.super.new(self)
@@ -91,16 +89,26 @@ function DocView:get_scrollable_size()
   return self:get_line_height() * (self.doc:line_count() - 1) + self.size.y
 end
 
-function DocView:get_font()
+-- Font for metrics that do not depend on the tab width.
+function DocView:get_base_font()
   return style[self.font]
 end
 
+-- Fonts are shared between views, so the tab width is set on every use. It
+-- cannot change while this view draws, which spares a lookup per line.
+function DocView:get_font()
+  if self.drawing_font then return self.drawing_font end
+  local font = self:get_base_font()
+  font:set_tab_width(font:get_width(" ") * self.doc:get_indent_settings().indent_size)
+  return font
+end
+
 function DocView:get_line_height()
-  return math.floor(self:get_font():get_height() * config.line_height)
+  return math.floor(self:get_base_font():get_height() * config.line_height)
 end
 
 function DocView:get_gutter_width()
-  return self:get_font():get_width(self.doc:line_count()) + style.padding.x * 2
+  return self:get_base_font():get_width(self.doc:line_count()) + style.padding.x * 2
 end
 
 function DocView:get_line_screen_position(idx)
@@ -112,7 +120,7 @@ end
 
 function DocView:get_line_text_y_offset()
   local lh = self:get_line_height()
-  local th = self:get_font():get_height()
+  local th = self:get_base_font():get_height()
   return (lh - th) / 2
 end
 
@@ -132,15 +140,15 @@ end
 
 function DocView:get_x_offset_col(line, x)
   local text = self.doc:get_line(line)
+  local font = self:get_font()
 
-  local xoffset, last_i, i = 0, 1, 1
+  local xoffset, i = 0, 1
   for char in common.utf8_chars(text) do
-    local w = self:get_font():get_width(char)
-    if xoffset >= x then
-      return (xoffset - x > w / 2) and last_i or i
+    local w = font:get_width(char)
+    if x < xoffset + w / 2 then
+      return i
     end
     xoffset = xoffset + w
-    last_i = i
     i = i + #char
   end
 
@@ -269,9 +277,9 @@ function DocView:update()
 
   -- update blink timer
   if self == core.active_view and not self.mouse_selecting then
-    local n = blink_period / 2
+    local n = config.caret_blink_period / 2
     local prev = self.blink_timer
-    self.blink_timer = (self.blink_timer + 1 / config.fps) % blink_period
+    self.blink_timer = (self.blink_timer + 1 / config.fps) % config.caret_blink_period
     if (self.blink_timer > n) ~= (prev > n) then
       core.redraw = true
     end
@@ -288,9 +296,10 @@ end
 function DocView:draw_line_text(idx, x, y)
   local tx, ty = x, y + self:get_line_text_y_offset()
   local font = self:get_font()
+  local right = self.position.x + self.size.x
   for _, type, text in self.doc._document:each_token(idx) do
-    local color = style.syntax[type]
-    tx = renderer.draw_text(font, text, tx, ty, color)
+    tx = renderer.draw_text(font, text, tx, ty, style.syntax[type])
+    if tx > right then break end
   end
 end
 
@@ -336,7 +345,7 @@ function DocView:draw_line_body(idx, x, y)
 
   -- draw caret if it overlaps this line
   if line == idx and core.active_view == self
-      and self.blink_timer < blink_period / 2
+      and self.blink_timer < config.caret_blink_period / 2
       and system.window_has_focus() then
     local lh = self:get_line_height()
     local x1 = x + self:get_col_x_offset(line, col)
@@ -352,14 +361,12 @@ function DocView:draw_line_gutter(idx, x, y)
   end
   local yoffset = self:get_line_text_y_offset()
   x = x + style.padding.x
-  renderer.draw_text(self:get_font(), idx, x, y + yoffset, color)
+  renderer.draw_text(self:get_base_font(), idx, x, y + yoffset, color)
 end
 
 function DocView:draw()
   self:draw_background(style.background)
-
-  local font = self:get_font()
-  font:set_tab_width(font:get_width(" ") * config.indent_size)
+  self.drawing_font = self:get_font()
 
   local minline, maxline = self:get_visible_line_range()
   local lh = self:get_line_height()
@@ -381,6 +388,7 @@ function DocView:draw()
   end
   core.pop_clip_rect()
 
+  self.drawing_font = nil
   self:draw_scrollbar()
 end
 

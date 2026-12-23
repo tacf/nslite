@@ -19,6 +19,24 @@ function LogView:get_name()
 end
 
 
+local function count_lines(text)
+  return text and select(2, text:gsub("[^\n]+", "")) or 0
+end
+
+
+local function get_item_height(item)
+  local lines = count_lines(item.text) + count_lines(item.info)
+  return lines * style.font:get_height() + style.padding.y
+end
+
+
+function LogView:get_scrollable_size()
+  local size = style.padding.y
+  for _, item in ipairs(core.log_items) do size = size + get_item_height(item) end
+  return size
+end
+
+
 function LogView:update()
   local item = core.log_items[#core.log_items]
   if self.last_item ~= item then
@@ -38,7 +56,7 @@ local function draw_text_multiline(font, text, x, y, color)
   local resx, resy = x, y
   for line in text:gmatch("[^\n]+") do
     resy = y
-    resx = renderer.draw_text(style.font, line, x, y, color)
+    resx = renderer.draw_text(font, line, x, y, color)
     y = y + th
   end
   return resx, resy
@@ -68,6 +86,8 @@ function LogView:draw()
     end
     y = y + style.padding.y
   end
+
+  self:draw_scrollbar()
 end
 
 

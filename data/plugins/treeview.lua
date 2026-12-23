@@ -28,7 +28,6 @@ function TreeView:new()
   self.visible = true
   self.init_size = true
   self.cache = {}
-  self.total_size = 0
 end
 
 function TreeView:get_cached(item)
@@ -41,9 +40,9 @@ function TreeView:get_cached(item)
     t.abs_filename = system.absolute_path(core.project_path(item.filename))
     t.name = t.filename:match("[^\\/]+$")
     t.depth = get_depth(t.filename)
-    t.type = item.type
     self.cache[t.filename] = t
   end
+  t.type = item.type
   return t
 end
 
@@ -55,63 +54,60 @@ function TreeView:get_item_height()
   return style.font:get_height() + style.padding.y
 end
 
-function TreeView:check_cache()
-  -- invalidate cache's skip values if project_files has changed
-  if core.project_files ~= self.last_project_files then
-    for _, v in pairs(self.cache) do
-      v.skip = nil
-    end
-    self.last_project_files = core.project_files
-  end
+function TreeView:set_expanded(item, expanded)
+  item.expanded = expanded
+  self.visible_items = nil
+  core.redraw = true
 end
 
-function TreeView:each_item()
-  return coroutine.wrap(function()
-    self:check_cache()
-    local count = 0
-    local ox, oy = self:get_content_offset()
-    local y = oy + style.padding.y
-    local w = self.size.x
-    local h = self:get_item_height()
-
-    local i = 1
-    while i <= #core.project_files do
-      local item = core.project_files[i]
+-- Items whose parents are all expanded, rebuilt after a scan or a toggle.
+function TreeView:get_visible_items()
+  if self.visible_items and self.last_project_files == core.project_files then
+    return self.visible_items
+  end
+  self.last_project_files = core.project_files
+  self.visible_items = {}
+  local collapsed_depth = math.huge
+  for _, item in ipairs(core.project_files) do
+    local depth = get_depth(item.filename)
+    if depth <= collapsed_depth then
       local cached = self:get_cached(item)
-
-      coroutine.yield(cached, ox, y, w, h)
-      y = y + h
-      count = count + 1
-      i = i + 1
-
-      if not cached.expanded then
-        if cached.skip then
-          i = cached.skip
-        else
-          local depth = cached.depth
-          while i <= #core.project_files do
-            local filename = core.project_files[i].filename
-            if get_depth(filename) <= depth then break end
-            i = i + 1
-          end
-          cached.skip = i
-        end
-      end
+      table.insert(self.visible_items, cached)
+      collapsed_depth = cached.expanded and math.huge or depth
     end
-    self.total_size = style.padding.y + count * h
-  end)
+  end
+  return self.visible_items
+end
+
+-- Index of the row at a vertical position, which may be out of range.
+function TreeView:get_row_at(py)
+  local _, oy = self:get_content_offset()
+  return math.floor((py - oy - style.padding.y) / self:get_item_height()) + 1
+end
+
+-- Iterates visible items with their rect, optionally only rows first to last.
+function TreeView:each_item(first, last)
+  local items = self:get_visible_items()
+  local ox, oy = self:get_content_offset()
+  local h = self:get_item_height()
+  local i = math.max(1, first or 1) - 1
+  last = math.min(#items, last or #items)
+  return function()
+    i = i + 1
+    if i <= last then
+      return items[i], ox, oy + style.padding.y + (i - 1) * h, self.size.x, h
+    end
+  end
 end
 
 function TreeView:get_scrollable_size()
-  return self.total_size
+  return style.padding.y + #self:get_visible_items() * self:get_item_height()
 end
 
 function TreeView:get_item_at(px, py)
-  for item, x, y, w, h in self:each_item() do
-    if px > x and py > y and px <= x + w and py <= y + h then
-      return item
-    end
-  end
+  local x = self:get_content_offset()
+  if px <= x or px > x + self.size.x then return end
+  return self:get_visible_items()[self:get_row_at(py)]
 end
 
 function TreeView:on_mouse_moved(px, py, ...)
@@ -127,10 +123,10 @@ function TreeView:on_mouse_pressed(button, x, y, clicks)
   -- stale as soon as the view scrolls without the mouse moving
   local item = self:get_item_at(x, y)
   self.hovered_item = item
-  if not item then
+  if not item or button ~= "left" then
     return
   elseif item.type == "dir" then
-    item.expanded = not item.expanded
+    self:set_expanded(item, not item.expanded)
   else
     core.try(function()
       core.open_file(item.filename)
@@ -192,37 +188,31 @@ function TreeView:draw()
   local spacing = style.font:get_width(" ") * 2
 
   local doc = core.active_view.doc
-  local active_filename = doc and system.absolute_path(doc:get_filename() or "")
+  local filename = doc and doc:get_filename()
+  local active_filename = filename and system.absolute_path(filename)
 
-  local top, bottom = self.position.y, self.position.y + self.size.y
+  local first = self:get_row_at(self.position.y)
+  local last = self:get_row_at(self.position.y + self.size.y)
+  for item, x, y, w, h in self:each_item(first, last) do
+    -- both sides can be nil for an unresolvable path, and nil == nil would mark
+    -- every such item active
+    local active = active_filename ~= nil
+        and item.abs_filename == active_filename
+    local hovered = item == self.hovered_item
+    local color = (active or hovered) and style.accent or style.text
 
-  for item, ix, y, w, h in self:each_item() do
-    -- the iterator must run to completion to keep total_size right, but there
-    -- is no point drawing rows outside the viewport
-    if y + h >= top and y < bottom then
-      -- both sides can be nil for an unresolvable path; nil == nil would mark
-      -- every such item active
-      local active = active_filename ~= nil
-          and item.abs_filename == active_filename
-      local hovered = item == self.hovered_item
-      local color = active and style.accent or style.text
-      local x = ix
-
-      -- hovered item background
-      if hovered then
-        renderer.draw_rect(x, y, w, h, style.line_highlight)
-        color = style.accent
-      end
-
-      -- icons
-      x = x + item.depth * style.padding.x + style.padding.x
-      x = x + self:draw_item_chevron(item, active, hovered, x, y, w, h)
-      x = x + self:draw_item_icon(item, active, hovered, x, y, w, h)
-
-      -- text
-      x = x + spacing
-      x = common.draw_text(style.font, color, item.name, nil, x, y, 0, h)
+    -- hovered item background
+    if hovered then
+      renderer.draw_rect(x, y, w, h, style.line_highlight)
     end
+
+    -- icons
+    x = x + item.depth * style.padding.x + style.padding.x
+    x = x + self:draw_item_chevron(item, active, hovered, x, y, w, h)
+    x = x + self:draw_item_icon(item, active, hovered, x, y, w, h)
+
+    -- text
+    common.draw_text(style.font, color, item.name, nil, x + spacing, y, 0, h)
   end
 
   self:draw_scrollbar()
@@ -276,8 +266,7 @@ contextmenu.add(TreeView, function(view, x, y)
     table.insert(items, {
       text = item.expanded and "Collapse" or "Expand",
       action = function()
-        item.expanded = not item.expanded
-        core.redraw = true
+        view:set_expanded(item, not item.expanded)
       end,
     })
   elseif item then
@@ -294,7 +283,7 @@ contextmenu.add(TreeView, function(view, x, y)
     action = function()
       prompt("New File", "", function(name)
         local filename = fileops.create(directory, name)
-        if item and item.type == "dir" then item.expanded = true end
+        if item and item.type == "dir" then view:set_expanded(item, true) end
         core.open_file(filename)
       end)
     end,

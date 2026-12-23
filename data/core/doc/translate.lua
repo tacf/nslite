@@ -15,7 +15,8 @@ end
 function translate.previous_char(doc, line, col)
   repeat
     line, col = doc:position_offset(line, col, -1)
-  until not common.is_utf8_cont(doc:get_char(line, col))
+  until line == 1 and col == 1
+  or not common.is_utf8_cont(doc:get_char(line, col))
   return line, col
 end
 

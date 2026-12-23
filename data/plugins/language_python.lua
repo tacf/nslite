@@ -6,9 +6,10 @@ syntax.add {
   comment = "#",
   patterns = {
     { pattern = { "#", "\n" },            type = "comment"  },
+    { pattern = { '"""', '"""', '\\' },   type = "string"   },
+    { pattern = { "'''", "'''", '\\' },   type = "string"   },
     { pattern = { '[ruU]?"', '"', '\\' }, type = "string"   },
     { pattern = { "[ruU]?'", "'", '\\' }, type = "string"   },
-    { pattern = { '"""', '"""' },         type = "string"   },
     { pattern = [=[0x[\da-fA-F]+]=],       type = "number"   },
     { pattern = [=[-?\d+[\d.eE]*]=],      type = "number"   },
     { pattern = [=[-?\.?\d+]=],           type = "number"   },
@@ -18,6 +19,8 @@ syntax.add {
   },
   symbols = {
     ["class"]    = "keyword",
+    ["async"]    = "keyword",
+    ["await"]    = "keyword",
     ["finally"]  = "keyword",
     ["is"]       = "keyword",
     ["return"]   = "keyword",

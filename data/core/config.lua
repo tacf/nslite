@@ -1,6 +1,8 @@
 local config = {}
 
 config.project_scan_rate = 5
+-- Files changed on disk: "prompt" asks before reloading, "auto" always reloads
+config.file_change_mode = "prompt"
 config.fps = 60
 config.max_log_items = 80
 config.message_timeout = 3
@@ -13,8 +15,17 @@ config.undo_merge_timeout = 0.3
 config.max_undos = 10000
 config.highlight_current_line = true
 config.line_height = 1.2
+config.caret_blink_period = 0.8
 config.indent_size = 2
 config.tab_type = "soft"
+-- Match basenames with Lua patterns. Later rules override individual fields.
+config.indent_rules = {
+  {
+    files = { "^[Mm]akefile$", "^GNUmakefile$", "%.mk$", "%.mak$" },
+    tab_type = "hard",
+    indent_size = 8,
+  },
+}
 config.line_limit = 80
 
 config.native_title_bar = false

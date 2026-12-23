@@ -3,9 +3,7 @@ local common = require "core.common"
 local command = require "core.command"
 local config = require "core.config"
 local keymap = require "core.keymap"
-local style = require "core.style"
 local LogView = require "core.presentations.log"
-local TitleBarView = require "core.presentations.titlebar"
 local renderer = require "renderer"
 
 
@@ -81,12 +79,13 @@ command.add(nil, {
   ["core:open-file"] = function()
     core.command_view:enter("Open File", function(text)
       core.open_file(text)
-    end, common.path_suggest)
+    end, core.path_suggest)
   end,
 
   ["core:open-log"] = function()
-    local node = core.root_view:get_active_node()
-    node:add_view(LogView())
+    core.root_view:open_view(function() return LogView() end, function(existing)
+      return existing:is(LogView)
+    end)
   end,
 
   ["core:open-user-module"] = function()
@@ -111,16 +110,7 @@ command.add(nil, {
 
   ["core:toggle-native-titlebar"] = function()
     config.native_title_bar = not config.native_title_bar
-    if config.native_title_bar then
-      system.configure_titlebar(0, 0)
-      core.root_view.titlebar = nil
-    else
-      local th = style.font:get_height() + style.padding.y * 2
-      local bm = 30 * 3 + style.padding.x
-      system.configure_titlebar(th, bm)
-      core.root_view.titlebar = TitleBarView()
-      core.root_view.titlebar:set_title(core.window_title or "nslite")
-    end
+    core.root_view:set_native_titlebar(config.native_title_bar)
     core.redraw = true
   end,
 })

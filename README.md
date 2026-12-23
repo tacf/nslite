@@ -71,6 +71,43 @@ Editor allows the opening and view of most common types of image formats. This
 is achieved by the use of the stb_image and nanosvg libraries and with them the
 Lua api gets image rendering capabilities.
 
+## Configuration
+
+### Indentation
+
+Files use two spaces by default. `Makefile`, `makefile`, `GNUmakefile`, and files
+ending in `.mk` or `.mak` use literal tabs displayed at eight spaces wide.
+
+Configure indentation in your user `init.lua`:
+
+```lua
+local config = require "core.config"
+
+config.tab_type = "soft"
+config.indent_size = 2
+
+table.insert(config.indent_rules, {
+  files = { "%.py$", "%.pyw$" },
+  tab_type = "soft",
+  indent_size = 4,
+})
+
+-- Override the built-in Makefile display width.
+table.insert(config.indent_rules, {
+  files = { "^[Mm]akefile$", "^GNUmakefile$", "%.mk$", "%.mak$" },
+  indent_size = 4,
+})
+```
+
+Rules match basenames using Lua patterns. Later matching rules override only
+the fields they specify. Unmatched and unsaved documents use the global settings.
+Set `config.indent_rules = {}` to disable all filename overrides.
+
+`tab_type = "soft"` inserts spaces and `tab_type = "hard"` inserts a literal tab.
+`indent_size` must be a positive integer and controls indentation width and tab
+display width. Invalid fields or patterns are logged and ignored. Settings apply
+to editing and display without reformatting existing text.
+
 ## Development
 
 ### CMake

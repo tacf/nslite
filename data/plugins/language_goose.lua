@@ -7,7 +7,7 @@ syntax.add {
   patterns = {
     -- Comments
     { pattern = "//[^\n]*", type = "comment" },
-    { pattern = { "/%*", "%*/" }, type = "comment" },
+    { pattern = { [=[/\*]=], [=[\*/]=] }, type = "comment" },
 
     -- Raw strings (triple quotes, no escapes)
     { pattern = { '"""', '"""' }, type = "string" },
@@ -34,7 +34,7 @@ syntax.add {
     { pattern = "->", type = "operator" },
 
     -- Range operator
-    { pattern = "%.%.", type = "operator" },
+    { pattern = [=[\.\.]=], type = "operator" },
 
     -- Operators
     { pattern = [=[[+\-=/\*^%<>!~|&?:]]=],

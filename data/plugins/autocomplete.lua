@@ -32,7 +32,7 @@ core.add_thread(function()
   local function get_symbols(doc)
     local i = 1
     local s = {}
-    while i < doc:line_count() do
+    while i <= doc:line_count() do
       for sym in doc:get_line(i):gmatch(config.symbol_pattern) do
         s[sym] = true
       end
@@ -112,12 +112,15 @@ local function update_suggestions()
 
   -- fuzzy match, remove duplicates and store
   items = common.fuzzy_match(items, partial)
-  local j = 1
-  for i = 1, config.autocomplete_max_suggestions do
-    suggestions[i] = items[j]
-    while items[j] and items[i].text == items[j].text do
-      items[i].info = items[i].info or items[j].info
-      j = j + 1
+  reset_suggestions()
+  local seen = {}
+  for _, item in ipairs(items) do
+    local first = seen[item.text]
+    if first then
+      first.info = first.info or item.info
+    elseif #suggestions < config.autocomplete_max_suggestions then
+      seen[item.text] = item
+      table.insert(suggestions, item)
     end
   end
 end
@@ -233,13 +236,13 @@ end
 
 
 RootView.draw = function(...)
-  draw(...)
-
   local av = get_active_view()
-  if av then
-    -- draw suggestions box after everything else
+  if av and #suggestions > 0 then
+    -- drawn after the node tree, within the same frame
     core.root_view:defer_draw(draw_suggestions_box, av)
   end
+
+  draw(...)
 end
 
 

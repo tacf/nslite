@@ -7,6 +7,7 @@ syntax.add {
   patterns = {
     { pattern = [=[//.*?\n]=],           type = "comment" },
     { pattern = { [=[/\*]=], [=[\*/]=] }, type = "comment" },
+    { pattern = { "#", [=[(?<!\\)\n]=] }, type = "comment" },
     { pattern = { '"', '"', '\\' },     type = "string" },
     { pattern = { "'", "'", "\\" },     type = "string" },
     { pattern = "0[bB][01']+",           type = "number" },
@@ -32,7 +33,7 @@ syntax.add {
     ["inline"] = "keyword", ["mutable"] = "keyword", ["namespace"] = "keyword",
     ["new"] = "keyword", ["noexcept"] = "keyword", ["operator"] = "keyword",
     ["private"] = "keyword", ["protected"] = "keyword", ["public"] = "keyword",
-    ["register"] = "keyword", ["requires"] = "keyword", ["return"] = "keyword",
+    ["register"] = "keyword", ["requires"] = "keyword", ["return"] = "keyword", ["sizeof"] = "keyword",
     ["static"] = "keyword", ["static_assert"] = "keyword", ["struct"] = "keyword",
     ["switch"] = "keyword", ["template"] = "keyword", ["this"] = "keyword",
     ["thread_local"] = "keyword", ["throw"] = "keyword", ["try"] = "keyword",

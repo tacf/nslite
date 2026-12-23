@@ -13,7 +13,8 @@ end
 
 
 function common.utf8_chars(text)
-  return text:gmatch("[\0-\x7f\xc2-\xf4][\x80-\xbf]*")
+  -- invalid bytes are kept, so the pieces always add up to the text
+  return text:gmatch("[\0-\xff][\x80-\xbf]*")
 end
 
 
@@ -48,10 +49,10 @@ function common.color(str)
     a = 1
   elseif str:match("rgba?%s*%([%d%s%.,]+%)") then
     local f = str:gmatch("[%d.]+")
-    r = (f() or 0)
-    g = (f() or 0)
-    b = (f() or 0)
-    a = f() or 1
+    r = tonumber(f()) or 0
+    g = tonumber(f()) or 0
+    b = tonumber(f()) or 0
+    a = tonumber(f()) or 1
   else
     error(string.format("bad color string '%s'", str))
   end
@@ -87,22 +88,23 @@ function common.fuzzy_match(haystack, needle)
 end
 
 
-function common.path_suggest(text)
-  local path, name = text:match("^(.-)([^/\\]*)$")
-  local files = system.list_dir(path == "" and "." or path) or {}
+-- `resolve` maps a typed path to the one to look up, by default it is unchanged.
+function common.path_suggest(text, resolve)
+  resolve = resolve or function(path) return path end
+  local path = text:match("^(.-)[^/\\]*$")
+  local files = system.list_dir(resolve(path == "" and "." or path)) or {}
+  local needle = text:lower()
   local res = {}
   for _, fname in ipairs(files) do
     local file = path .. fname
-    local info = system.get_file_info(file)
-    if info then
-      if info.type == "dir" then
-        file = file .. PATHSEP
-      end
-      if file:lower():find(text:lower(), nil, true) == 1 then
-        table.insert(res, file)
+    if file:lower():find(needle, 1, true) == 1 then
+      local info = system.get_file_info(resolve(file))
+      if info then
+        table.insert(res, info.type == "dir" and file .. PATHSEP or file)
       end
     end
   end
+  table.sort(res)
   return res
 end
 
@@ -150,30 +152,33 @@ end
 
 
 -- length of text[1..n] with its last utf8 char removed
-local function drop_last_char(text, n)
-  while n > 0 and common.is_utf8_cont(text:sub(n, n)) do n = n - 1 end
-  return n - 1
-end
-
-
--- fits text into max_w, appending suffix if it had to cut
--- returns the text and whether it was cropped
 function common.crop_text(font, text, max_w, suffix)
   if font:get_width(text) <= max_w then return text, false end
   suffix = suffix or "…"
   local available = max_w - font:get_width(suffix)
   if available <= 0 then return "", true end
-  local n = #text
-  repeat
-    n = drop_last_char(text, n)
-  until n <= 0 or font:get_width(text:sub(1, n)) <= available
-  if n <= 0 then return suffix, true end
-  return text:sub(1, n) .. suffix, true
+
+  local ends = { 0 }
+  for char in common.utf8_chars(text) do
+    table.insert(ends, ends[#ends] + #char)
+  end
+
+  -- binary search for the longest prefix that fits
+  local lo, hi = 1, #ends
+  while lo < hi do
+    local mid = (lo + hi + 1) // 2
+    if font:get_width(text:sub(1, ends[mid])) <= available then
+      lo = mid
+    else
+      hi = mid - 1
+    end
+  end
+  return text:sub(1, ends[lo]) .. suffix, true
 end
 
 
 function common.draw_text(font, color, text, align, x,y,w,h)
-  local tw, th = font:get_width(text), font:get_height(text)
+  local tw, th = font:get_width(text), font:get_height()
   if align == "center" then
     x = x + (w - tw) / 2
   elseif align == "right" then

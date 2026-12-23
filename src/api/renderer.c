@@ -1,5 +1,6 @@
 #include <limits.h>
 #include "api.h"
+#include "platform/window.h"
 #include "renderer.h"
 #include "rencache.h"
 
@@ -10,6 +11,16 @@ static int check_int(lua_State *L, int index) {
     luaL_argerror(L, index, "number is outside the integer range");
   }
   return (int) value;
+}
+
+
+static RenRect check_rect(lua_State *L, int index) {
+  RenRect rect;
+  rect.x = check_int(L, index);
+  rect.y = check_int(L, index + 1);
+  rect.width = check_int(L, index + 2);
+  rect.height = check_int(L, index + 3);
+  return rect;
 }
 
 
@@ -51,16 +62,16 @@ static int f_show_debug(lua_State *L) {
 static int f_get_size(lua_State *L) {
   int w, h;
   ren_get_size(&w, &h);
-  int shadow = rencache_get_shadow();
-  lua_pushnumber(L, w - shadow * 2);
-  lua_pushnumber(L, h - shadow * 2);
+  int inset = window_shadow_inset();
+  lua_pushnumber(L, w - inset * 2);
+  lua_pushnumber(L, h - inset * 2);
   return 2;
 }
 
 
 static int f_begin_frame(lua_State *L) {
   (void) L;
-  rencache_begin_frame();
+  rencache_begin_frame(window_shadow_inset());
   return 0;
 }
 
@@ -68,29 +79,20 @@ static int f_begin_frame(lua_State *L) {
 static int f_end_frame(lua_State *L) {
   (void) L;
   rencache_end_frame();
+  window_show_once();
   return 0;
 }
 
 
 static int f_set_clip_rect(lua_State *L) {
-  RenRect rect;
-  rect.x = check_int(L, 1);
-  rect.y = check_int(L, 2);
-  rect.width = check_int(L, 3);
-  rect.height = check_int(L, 4);
-  rencache_set_clip_rect(rect);
+  rencache_set_clip_rect(check_rect(L, 1));
   return 0;
 }
 
 
 static int f_draw_rect(lua_State *L) {
-  RenRect rect;
-  rect.x = check_int(L, 1);
-  rect.y = check_int(L, 2);
-  rect.width = check_int(L, 3);
-  rect.height = check_int(L, 4);
-  RenColor color = checkcolor(L, 5, 255);
-  rencache_draw_rect(rect, color);
+  RenRect rect = check_rect(L, 1);
+  rencache_draw_rect(rect, checkcolor(L, 5, 255));
   return 0;
 }
 
@@ -109,12 +111,7 @@ static int f_draw_text(lua_State *L) {
 
 static int f_draw_image(lua_State *L) {
   RenImage **image = luaL_checkudata(L, 1, API_TYPE_IMAGE);
-  RenRect rect;
-  rect.x = check_int(L, 2);
-  rect.y = check_int(L, 3);
-  rect.width = check_int(L, 4);
-  rect.height = check_int(L, 5);
-  rencache_draw_image(*image, rect);
+  rencache_draw_image(*image, check_rect(L, 2));
   return 0;
 }
 

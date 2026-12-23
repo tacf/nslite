@@ -382,7 +382,7 @@ end
 
 command.add(nil, {
   ["git:log"] = function()
-    core.root_view:open_view(GitView(), function(existing)
+    core.root_view:open_view(function() return GitView() end, function(existing)
       return existing:is(GitView)
     end)
   end,

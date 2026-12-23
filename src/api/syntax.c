@@ -69,22 +69,6 @@ DocumentSyntax *document_syntax_check(lua_State *L, int index) {
 }
 
 
-static pcre2_code *try_compile_regex(
-  const char *regex,
-  size_t length,
-  int *error_code,
-  PCRE2_SIZE *error_offset
-) {
-  return pcre2_compile(
-    (PCRE2_SPTR) regex,
-    (PCRE2_SIZE) length,
-    0,
-    error_code,
-    error_offset,
-    NULL);
-}
-
-
 static const char *regex_error_message(
   int error_code, char *buffer, size_t buffer_size
 ) {
@@ -97,52 +81,27 @@ static const char *regex_error_message(
 }
 
 
-static SDL_NORETURN void raise_regex_error(
-  lua_State *L,
-  const char *description,
-  int error_code,
-  PCRE2_SIZE error_offset
-) {
-  char message[256];
-  luaL_error(
-    L,
-    "invalid %s at byte %I: %s",
-    description,
-    (lua_Integer) error_offset + 1,
-    regex_error_message(error_code, message, sizeof(message)));
-  abort();
-}
-
-
 static SDL_NORETURN void raise_out_of_memory(lua_State *L) {
   luaL_error(L, "out of memory while compiling syntax");
   abort();
 }
 
 
-static pcre2_code *compile_regex(lua_State *L, const char *regex, size_t length) {
-  int error_code = 0;
-  PCRE2_SIZE error_offset = 0;
-  pcre2_code *code = try_compile_regex(
-    regex, length, &error_code, &error_offset);
-  if (!code) {
-    raise_regex_error(L, "tokenizer regex", error_code, error_offset);
-  }
-  return code;
-}
-
-
-static pcre2_code *compile_owned_regex(
-  lua_State *L, char *regex, size_t length
+static pcre2_code *compile_regex(
+  lua_State *L, const char *description, const char *regex, size_t length
 ) {
   int error_code = 0;
   PCRE2_SIZE error_offset = 0;
-  pcre2_code *code = try_compile_regex(
-    regex, length, &error_code, &error_offset);
-  SDL_free(regex);
+  pcre2_code *code = pcre2_compile(
+    (PCRE2_SPTR) regex, length, 0, &error_code, &error_offset, NULL);
   if (!code) {
-    raise_regex_error(
-      L, "combined tokenizer regex", error_code, error_offset);
+    char message[256];
+    luaL_error(
+      L,
+      "invalid %s at byte %I: %s",
+      description,
+      (lua_Integer) error_offset + 1,
+      regex_error_message(error_code, message, sizeof(message)));
   }
   return code;
 }
@@ -189,7 +148,8 @@ static void compile_pattern(
     lua_geti(L, -1, 2);
     size_t end_length = 0;
     const char *end = luaL_checklstring(L, -1, &end_length);
-    result->end_regex = compile_regex(L, end, end_length);
+    result->end_regex = compile_regex(
+      L, "tokenizer regex", end, end_length);
     lua_pop(L, 1);
 
     lua_geti(L, -1, 3);
@@ -206,7 +166,7 @@ static void compile_pattern(
   lua_pop(L, 1);
 
   pcre2_code *validation = compile_regex(
-    L, result->source, result->source_length);
+    L, "tokenizer regex", result->source, result->source_length);
   PCRE2_SIZE minimum_length = 0;
   int info_result = pcre2_pattern_info(
     validation, PCRE2_INFO_MINLENGTH, &minimum_length);
@@ -220,81 +180,30 @@ static void compile_pattern(
 }
 
 
-static size_t decimal_length(size_t value) {
-  size_t length = 1;
-  while (value >= 10) {
-    value /= 10;
-    length++;
-  }
-  return length;
-}
-
-
-static size_t write_decimal(char *destination, size_t value) {
-  size_t length = decimal_length(value);
-  for (size_t i = length; i > 0; i--) {
-    destination[i - 1] = (char) ('0' + value % 10);
-    value /= 10;
-  }
-  return length;
-}
-
-
-static void append_bytes(
-  char *destination,
-  size_t *offset,
-  const char *source,
-  size_t length
-) {
-  SDL_memcpy(destination + *offset, source, length);
-  *offset += length;
-}
-
-
+/* Joins all patterns into one alternation, each branch marked with the index of
+ * its pattern: (?:(?:a)(*MARK:0)|(?:b)(*MARK:1)) */
 static void compile_token_regex(lua_State *L, DocumentSyntax *syntax) {
-  if (!syntax->pattern_count) { return; }
-
-  static const char expression_open[] = "(?:";
-  static const char branch_open[] = "(?:";
-  static const char branch_mark[] = ")(*MARK:";
-
-  size_t length = sizeof(expression_open);
-  for (size_t i = 0; i < syntax->pattern_count; i++) {
-    const SyntaxPattern *pattern = &syntax->patterns[i];
-    size_t overhead = (i ? 1 : 0)
-      + sizeof(branch_open) - 1
-      + sizeof(branch_mark) - 1
-      + decimal_length(i)
-      + 1;
-    if (overhead > SIZE_MAX - length
-        || pattern->source_length > SIZE_MAX - length - overhead) {
-      luaL_error(L, "tokenizer patterns are too large");
-    }
-    length += overhead + pattern->source_length;
-  }
-
-  char *combined = SDL_malloc(length + 1);
-  if (!combined) { raise_out_of_memory(L); }
-  size_t offset = 0;
-  append_bytes(
-    combined, &offset, expression_open, sizeof(expression_open) - 1);
+  luaL_Buffer combined;
+  luaL_buffinit(L, &combined);
+  luaL_addstring(&combined, "(?:");
   for (size_t i = 0; i < syntax->pattern_count; i++) {
     SyntaxPattern *pattern = &syntax->patterns[i];
-    if (i) { combined[offset++] = '|'; }
-    append_bytes(combined, &offset, branch_open, sizeof(branch_open) - 1);
-    append_bytes(
-      combined, &offset, pattern->source, pattern->source_length);
-    append_bytes(combined, &offset, branch_mark, sizeof(branch_mark) - 1);
-    offset += write_decimal(combined + offset, i);
-    combined[offset++] = ')';
+    char mark[48];
+    SDL_snprintf(mark, sizeof(mark), ")(*MARK:%zu)", i);
+    luaL_addstring(&combined, i ? "|(?:" : "(?:");
+    luaL_addlstring(&combined, pattern->source, pattern->source_length);
+    luaL_addstring(&combined, mark);
     SDL_free(pattern->source);
     pattern->source = NULL;
-    pattern->source_length = 0;
   }
-  combined[offset++] = ')';
-  combined[offset] = '\0';
-  SDL_assert(offset == length);
-  syntax->token_regex = compile_owned_regex(L, combined, offset);
+  luaL_addchar(&combined, ')');
+  luaL_pushresult(&combined);
+
+  size_t length;
+  const char *regex = lua_tolstring(L, -1, &length);
+  syntax->token_regex =
+    compile_regex(L, "combined tokenizer regex", regex, length);
+  lua_pop(L, 1);
 }
 
 
@@ -499,11 +408,28 @@ static bool match_regex(
   const char *text,
   size_t text_length,
   size_t offset,
-  uint32_t options,
   size_t *start,
   size_t *end,
   int *error_code
-);
+) {
+  int result = pcre2_match(
+    regex,
+    (PCRE2_SPTR) text,
+    (PCRE2_SIZE) text_length,
+    (PCRE2_SIZE) offset,
+    0,
+    syntax->match_data,
+    NULL);
+  if (result == PCRE2_ERROR_NOMATCH) { return false; }
+  if (result < 0) {
+    *error_code = result;
+    return false;
+  }
+  PCRE2_SIZE *matches = pcre2_get_ovector_pointer(syntax->match_data);
+  *start = (size_t) matches[0];
+  *end = (size_t) matches[1];
+  return true;
+}
 
 
 static bool find_next_token(
@@ -518,7 +444,7 @@ static bool find_next_token(
 ) {
   if (!syntax->token_regex) { return false; }
   if (!match_regex(
-        syntax, syntax->token_regex, text, text_length, offset, 0,
+        syntax, syntax->token_regex, text, text_length, offset,
         start, end, error_code)) {
     return false;
   }
@@ -542,37 +468,6 @@ static bool find_next_token(
     return false;
   }
   *pattern_index = index;
-  return true;
-}
-
-
-static bool match_regex(
-  DocumentSyntax *syntax,
-  pcre2_code *regex,
-  const char *text,
-  size_t text_length,
-  size_t offset,
-  uint32_t options,
-  size_t *start,
-  size_t *end,
-  int *error_code
-) {
-  int result = pcre2_match(
-    regex,
-    (PCRE2_SPTR) text,
-    (PCRE2_SIZE) text_length,
-    (PCRE2_SIZE) offset,
-    options,
-    syntax->match_data,
-    NULL);
-  if (result == PCRE2_ERROR_NOMATCH) { return false; }
-  if (result < 0) {
-    *error_code = result;
-    return false;
-  }
-  PCRE2_SIZE *matches = pcre2_get_ovector_pointer(syntax->match_data);
-  *start = (size_t) matches[0];
-  *end = (size_t) matches[1];
   return true;
 }
 
@@ -602,7 +497,7 @@ static bool find_pair_end(
   while (offset <= text_length) {
     size_t start = 0;
     if (!match_regex(
-          syntax, pattern->end_regex, text, text_length, offset, 0,
+          syntax, pattern->end_regex, text, text_length, offset,
           &start, end, error_code)) {
       return false;
     }

@@ -5,61 +5,43 @@ local command = require "core.command"
 local common = require "core.common"
 
 
+local function switch_tab(offset)
+  local node = core.root_view:get_active_node()
+  local idx = node:get_view_idx(core.active_view)
+  node:set_active_view(node.nodes[(idx - 1 + offset) % #node.nodes + 1])
+end
+
+
+local function move_tab(offset)
+  local node = core.root_view:get_active_node()
+  local idx = node:get_view_idx(core.active_view)
+  if not node.nodes[idx + offset] then return end
+  node:del_child(idx)
+  node:add_child(core.active_view, idx + offset)
+  node:scroll_tab_into_view(core.active_view)
+end
+
+
+local function resize(amount)
+  local node = core.root_view:get_active_node()
+  local parent = node:get_parent(core.root_view.root_node)
+  if parent.nodes[node.RIGHT] == node then amount = -amount end
+  parent.divider = common.clamp(parent.divider + amount, 0.1, 0.9)
+end
+
+
 local t = {
   ["root:close"] = function()
     local node = core.root_view:get_active_node()
     node:close_active_view(core.root_view.root_node)
   end,
 
-  ["root:switch-to-previous-tab"] = function()
-    local node = core.root_view:get_active_node()
-    local idx = node:get_view_idx(core.active_view)
-    idx = idx - 1
-    if idx < 1 then idx = #node.nodes end
-    node:set_active_view(node.nodes[idx])
-  end,
-
-  ["root:switch-to-next-tab"] = function()
-    local node = core.root_view:get_active_node()
-    local idx = node:get_view_idx(core.active_view)
-    idx = idx + 1
-    if idx > #node.nodes then idx = 1 end
-    node:set_active_view(node.nodes[idx])
-  end,
-
-  ["root:move-tab-left"] = function()
-    local node = core.root_view:get_active_node()
-    local idx = node:get_view_idx(core.active_view)
-    if idx > 1 then
-      node:del_child(idx)
-      node:add_child(core.active_view, idx - 1)
-      node:scroll_tab_into_view(core.active_view)
-    end
-  end,
-
-  ["root:move-tab-right"] = function()
-    local node = core.root_view:get_active_node()
-    local idx = node:get_view_idx(core.active_view)
-    if idx < #node.nodes then
-      node:del_child(idx)
-      node:add_child(core.active_view, idx + 1)
-      node:scroll_tab_into_view(core.active_view)
-    end
-  end,
-
-  ["root:shrink"] = function()
-    local node = core.root_view:get_active_node()
-    local parent = node:get_parent(core.root_view.root_node)
-    local n = (parent.nodes[node.LEFT] == node) and -0.1 or 0.1
-    parent.divider = common.clamp(parent.divider + n, 0.1, 0.9)
-  end,
-
-  ["root:grow"] = function()
-    local node = core.root_view:get_active_node()
-    local parent = node:get_parent(core.root_view.root_node)
-    local n = (parent.nodes[node.LEFT] == node) and 0.1 or -0.1
-    parent.divider = common.clamp(parent.divider + n, 0.1, 0.9)
-  end,
+  ["root:switch-to-previous-tab"] = function() switch_tab(-1) end,
+  ["root:switch-to-next-tab"] = function() switch_tab(1) end,
+  ["root:move-tab-left"] = function() move_tab(-1) end,
+  ["root:move-tab-right"] = function() move_tab(1) end,
+  ["root:shrink"] = function() resize(-0.1) end,
+  ["root:grow"] = function() resize(0.1) end,
 }
 
 

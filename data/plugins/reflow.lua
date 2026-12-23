@@ -9,7 +9,7 @@ local function wordwrap_text(text, limit)
   local n = 0
 
   for word in text:gmatch("%S+") do
-    if n + #word > limit then
+    if n > 0 and n + #word > limit then
       table.insert(t, "\n")
       n = 0
     elseif #t > 0 then

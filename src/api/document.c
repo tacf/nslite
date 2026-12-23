@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
-#include "api.h"
+#include "helpers.h"
 #include "document.h"
 #include "syntax.h"
 
@@ -126,13 +126,13 @@ static bool document_reset(Document *document) {
   return true;
 }
 
+/* Only lines before first_invalid_line hold tokens. Call before moving lines so
+ * that stays true for the shifted ones. */
 static void document_invalidate_tokens(Document *document, size_t line) {
-  for (size_t i = line; i < document->line_count; i++) {
+  for (size_t i = line; i < document->first_invalid_line; i++) {
     document_token_line_destroy(&document->lines[i].token_line);
   }
-  if (line < document->first_invalid_line) {
-    document->first_invalid_line = line;
-  }
+  document->first_invalid_line = SDL_min(document->first_invalid_line, line);
 }
 
 static bool document_tokenize_to(
@@ -144,6 +144,7 @@ static bool document_tokenize_to(
       index ? document->lines[index - 1].token_line.end_state : 0;
     if (!document_syntax_tokenize_line(document->syntax, current->data,
           current->byte_count, start_state, &current->token_line, error_code)) {
+      document_token_line_destroy(&current->token_line);
       return false;
     }
     document->first_invalid_line++;
@@ -344,6 +345,7 @@ static bool document_insert(Document *document, DocumentPosition at,
     return false;
   }
 
+  document_invalidate_tokens(document, index);
   size_t tail_count = document->line_count - index - 1;
   line_destroy(&document->lines[index]);
   SDL_memmove(document->lines + index + new_line_count,
@@ -353,7 +355,6 @@ static bool document_insert(Document *document, DocumentPosition at,
   SDL_free(new_lines);
   document->line_count = resulting_line_count;
   document->revision++;
-  document_invalidate_tokens(document, index);
 
   end_position->line = at.line + new_line_count - 1;
   if (new_line_count == 1) {
@@ -383,6 +384,7 @@ static bool document_remove(
   size_t first_index = start.line - 1;
   size_t last_index = end.line - 1;
   size_t removed_count = last_index - first_index + 1;
+  document_invalidate_tokens(document, first_index);
   for (size_t i = first_index; i <= last_index; i++) {
     line_destroy(&document->lines[i]);
   }
@@ -393,7 +395,6 @@ static bool document_remove(
     document->lines + last_index + 1, tail_count * sizeof(*document->lines));
   document->line_count -= removed_count - 1;
   document->revision++;
-  document_invalidate_tokens(document, first_index);
   return true;
 }
 
@@ -703,10 +704,7 @@ static const luaL_Reg module_lib[] = { { "new", f_new },
 
 int luaopen_document(lua_State *L) {
   document_syntax_register(L);
-  luaL_newmetatable(L, API_TYPE_DOCUMENT);
-  luaL_setfuncs(L, document_lib, 0);
-  lua_pushvalue(L, -1);
-  lua_setfield(L, -2, "__index");
+  api_new_type(L, API_TYPE_DOCUMENT, document_lib);
   lua_pop(L, 1);
 
   luaL_newlib(L, module_lib);

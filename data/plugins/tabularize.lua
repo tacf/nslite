@@ -3,12 +3,29 @@ local command = require "core.command"
 local translate = require "core.doc.translate"
 
 
-local function gmatch_to_array(text, ptn)
-  local res = {}
-  for x in text:gmatch(ptn) do
-    table.insert(res, x)
+local function split(text, delim)
+  local res, start = {}, 1
+  while true do
+    local s, e = text:find(delim, start, true)
+    table.insert(res, text:sub(start, (s or 0) - 1))
+    if not s then return res end
+    start = e + 1
   end
+end
+
+
+-- runs of spaces separate a single column, and indentation is not a column
+local function split_words(line)
+  local indent, rest = line:match("^(%s*)(.*)$")
+  local res = {}
+  for word in rest:gmatch("[^ ]+") do table.insert(res, word) end
+  res[1] = indent .. (res[1] or "")
   return res
+end
+
+
+local function text_length(text)
+  return utf8.len(text) or #text
 end
 
 
@@ -17,24 +34,19 @@ local function tabularize_lines(lines, delim)
   local cols = {}
 
   -- split lines at delimiters and get maximum width of columns
-  local ptn = "[^" .. delim:sub(1,1):gsub("%W", "%%%1") .. "]+"
   for i, line in ipairs(lines) do
-    rows[i] = gmatch_to_array(line, ptn)
+    rows[i] = delim == " " and split_words(line) or split(line, delim)
     for j, col in ipairs(rows[i]) do
-      cols[j] = math.max(#col, cols[j] or 0)
+      cols[j] = math.max(text_length(col), cols[j] or 0)
     end
   end
 
-  -- pad columns with space
-  for _, row in ipairs(rows) do
-    for i = 1, #row - 1 do
-      row[i] = row[i] .. string.rep(" ", cols[i] - #row[i])
+  -- pad columns with space and write them back to lines array
+  for i, row in ipairs(rows) do
+    for j = 1, #row - 1 do
+      row[j] = row[j] .. string.rep(" ", cols[j] - text_length(row[j]))
     end
-  end
-
-  -- write columns back to lines array
-  for i, line in ipairs(lines) do
-    lines[i] = table.concat(rows[i], delim)
+    lines[i] = table.concat(row, delim)
   end
 end
 
@@ -51,9 +63,9 @@ command.add("core.docview", {
       doc:set_selection(line1, col1, line2, col2, swap)
 
       doc:replace(function(text)
-        local lines = gmatch_to_array(text, "[^\n]*\n?")
+        local lines = split(text, "\n")
         tabularize_lines(lines, delim)
-        return table.concat(lines)
+        return table.concat(lines, "\n")
       end)
     end)
   end,

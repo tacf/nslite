@@ -345,7 +345,7 @@ function Node:update()
 end
 
 function Node:draw_tabs()
-  local tw, h, overflow, viewport_x, viewport_w, max_scroll = self:get_tab_metrics()
+  local tw, h, _, viewport_x, viewport_w = self:get_tab_metrics()
   local x, y = self.position.x, self.position.y
   local ds = style.divider_size
   core.push_clip_rect(x, y, self.size.x, h)
@@ -410,9 +410,20 @@ function RootView:new()
   self.deferred_draws = {}
   self.floating_views = {}
   self.mouse = { x = 0, y = 0 }
-  if not config.native_title_bar then
-    self.titlebar = TitleBarView()
+  self:set_native_titlebar(config.native_title_bar)
+end
+
+function RootView:set_native_titlebar(native)
+  TitleBarView.set_window_chrome(native)
+  self.titlebar = not native and TitleBarView() or nil
+  if self.titlebar then
+    self.titlebar:set_title(core.window_title or "nslite")
   end
+end
+
+function RootView:titlebar_contains_y(y)
+  local titlebar = self.titlebar
+  return titlebar and y < titlebar.position.y + titlebar.size.y
 end
 
 function RootView:defer_draw(fn, ...)
@@ -439,6 +450,8 @@ function RootView:get_active_node()
   return self.root_node:get_node_for_view(core.active_view)
 end
 
+-- `view` may be a function creating the view, called only when `is_same` finds
+-- no existing one.
 function RootView:open_view(view, is_same)
   local node = self:get_active_node()
   if node.locked and core.last_active_view then
@@ -454,6 +467,7 @@ function RootView:open_view(view, is_same)
       end
     end
   end
+  if type(view) == "function" then view = view() end
   node:add_view(view)
   self.root_node:update_layout()
   return view, true
@@ -461,7 +475,7 @@ end
 
 function RootView:open_doc(doc, ViewType)
   ViewType = ViewType or DocView
-  local view, is_new = self:open_view(ViewType(doc), function(existing)
+  local view, is_new = self:open_view(function() return ViewType(doc) end, function(existing)
     return existing.doc == doc
   end)
   if is_new then
@@ -504,7 +518,7 @@ function RootView:on_mouse_pressed(button, x, y, clicks)
 
   -- capture titlebar mouse input (for handling events when using engine
   -- self drawn titlebar)
-  if self.titlebar and y < self.titlebar.position.y + self.titlebar.size.y then
+  if self:titlebar_contains_y(y) then
     self.titlebar:on_mouse_pressed(button, x, y, clicks)
     return
   end
@@ -517,7 +531,7 @@ function RootView:on_mouse_pressed(button, x, y, clicks)
   local div = self.root_node:get_divider_overlapping_point(x, y)
   if div then
     self.dragged_divider = div
-    self.resized_detached = false
+    self.resize_detached = false
     return
   end
   local node = self.root_node:get_child_overlapping_point(x, y)
@@ -539,14 +553,40 @@ function RootView:on_mouse_pressed(button, x, y, clicks)
 end
 
 function RootView:on_mouse_released(button, x, y)
-  if self.dragged_divider then
-    self.dragged_divider = nil
-    self.resized_detached = nil
-  end
+  self.dragged_divider = nil
   if self.titlebar and self.titlebar.pressed_button then
     self.titlebar:on_mouse_released(button, x, y)
   end
   self.root_node:on_mouse_released(button, x, y)
+end
+
+function RootView:drag_divider(x, y, dx, dy)
+  local node = self.dragged_divider
+  local axis = node.type == "hsplit" and "x" or "y"
+  local mouse, delta = axis == "x" and x or y, axis == "x" and dx or dy
+  local size = node.size[axis]
+
+  -- only follow the cursor while attached
+  if not self.resize_detached then
+    node.divider = common.clamp(node.divider + delta / size, 0.01, 0.99)
+    local left, right = node.nodes[Node.LEFT], node.nodes[Node.RIGHT]
+    -- locked panes own their size, so write the new one back into the view
+    if left:get_locked_size() then
+      left.active_view.size[axis] = size * node.divider - style.divider_size
+    end
+    if right:get_locked_size() then
+      right.active_view.size[axis] = size * (1 - node.divider) - style.divider_size
+    end
+  end
+
+  -- freeze while detached, unfreeze when the cursor returns within range
+  -- this accounts for nodes that internally lock their size (like setting a min/max size, eg, TreeView)
+  local distance = mouse - (node.position[axis] + size * node.divider)
+  if math.abs(distance) > style.font:get_height() * 3 then
+    self.resize_detached = true
+  elseif self.root_node:get_divider_overlapping_point(x, y) then
+    self.resize_detached = false
+  end
 end
 
 function RootView:on_mouse_moved(x, y, dx, dy)
@@ -559,55 +599,16 @@ function RootView:on_mouse_moved(x, y, dx, dy)
   end
 
   -- titlebar hover detection for cursor changes
-  if self.titlebar and y < self.titlebar.position.y + self.titlebar.size.y then
+  if self:titlebar_contains_y(y) then
     self.titlebar:on_mouse_moved(x, y, dx, dy)
     system.set_cursor(self.titlebar.cursor)
     return
   end
 
   if self.dragged_divider then
-    local node = self.dragged_divider
-    local divider_size = style.divider_size
-    local detach_threshold = style.font:get_height() * 3
-
-    -- only follow the cursor while attached
-    if not self.resize_detached then
-      if node.type == "hsplit" then
-        node.divider = node.divider + dx / node.size.x
-      else
-        node.divider = node.divider + dy / node.size.y
-      end
-      node.divider = common.clamp(node.divider, 0.01, 0.99)
-
-      local ax, ay = node.nodes[Node.LEFT]:get_locked_size()
-      local bx, by = node.nodes[Node.RIGHT]:get_locked_size()
-      if node.type == "hsplit" then
-        if ax then node.nodes[Node.LEFT].active_view.size.x = node.size.x * node.divider - divider_size end
-        if bx then node.nodes[Node.RIGHT].active_view.size.x = node.size.x * (1 - node.divider) - divider_size end
-      else
-        if ay then node.nodes[Node.LEFT].active_view.size.y = node.size.y * node.divider - divider_size end
-        if by then node.nodes[Node.RIGHT].active_view.size.y = node.size.y * (1 - node.divider) - divider_size end
-      end
-    end
-
-    -- freeze while detached; unfreeze when the cursor returns within range
-    -- this accounts for nodes that internally lock their size (like setting a min/max size, eg, TreeView)
-    local divider_pos
-    if node.type == "hsplit" then
-      divider_pos = node.position.x + node.size.x * node.divider
-    else
-      divider_pos = node.position.y + node.size.y * node.divider
-    end
-    local dist = node.type == "hsplit" and (x - divider_pos) or (y - divider_pos)
-    if math.abs(dist) > detach_threshold then
-      self.resize_detached = true
-    elseif self.root_node:get_divider_overlapping_point(x, y) then
-      self.resize_detached = false
-    end
-
+    self:drag_divider(x, y, dx, dy)
     return
   end
-
 
   self.root_node:on_mouse_moved(x, y, dx, dy)
 
@@ -671,23 +672,24 @@ function RootView:update()
   end
 end
 
+function RootView:flush_deferred_draws()
+  while #self.deferred_draws > 0 do
+    local t = table.remove(self.deferred_draws)
+    t.fn(table.unpack(t))
+  end
+end
+
 function RootView:draw()
   if self.titlebar then
     self.titlebar:draw()
   end
   self.root_node:draw()
-  while #self.deferred_draws > 0 do
-    local t = table.remove(self.deferred_draws)
-    t.fn(table.unpack(t))
-  end
+  self:flush_deferred_draws()
   -- floating views draw on top of everything, without layout clipping
   for _, view in ipairs(self.floating_views) do
     if view:is_shown() then
       view:draw()
-      while #self.deferred_draws > 0 do
-        local t = table.remove(self.deferred_draws)
-        t.fn(table.unpack(t))
-      end
+      self:flush_deferred_draws()
     end
   end
 end

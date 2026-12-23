@@ -13,9 +13,8 @@ int rencache_draw_text(
   RenFont *font, const char *text, int x, int y, RenColor color);
 void rencache_draw_image(RenImage *image, RenRect rect);
 void rencache_invalidate(void);
-void rencache_begin_frame(void);
+/* inset is the border kept free around the content for the window shadow */
+void rencache_begin_frame(int inset);
 void rencache_end_frame(void);
-void rencache_set_shadow(int size);
-int rencache_get_shadow(void);
 
 #endif
